@@ -11,11 +11,12 @@ from forecast_app.data.aggregator import aggregate_historical_data, extract_seri
 from forecast_app.data.loader import (
     apply_column_mapping,
     clean_transactional_data,
+    detect_columns,
+    detect_planning_frequency,
     load_uploaded_file,
     suggest_column_mapping,
 )
 from forecast_app.data.validator import validate_mapped_data
-from forecast_app.ui.pages.actuals_analysis import detect_columns, detect_planning_frequency
 
 
 class TestDataPipeline(unittest.TestCase):

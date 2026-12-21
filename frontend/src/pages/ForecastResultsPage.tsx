@@ -459,67 +459,69 @@ export function ForecastResultsPage({
           ) : null}
 
           {activeTab === 'comparison' ? (
-            <Table
-              data={allComparisonRows}
-              idKey="__id"
-              density="compact"
-              isStriped
-              hasHover
-              columns={[
-                { key: 'Product ID', header: 'Product' },
-                { key: 'Location ID', header: 'Location' },
-                { key: 'Model Name', header: 'Model Name' },
-                {
-                  key: 'WAPE',
-                  header: 'WAPE %',
-                  align: 'end',
-                  renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.WAPE, '%')}</Text>,
-                },
-                {
-                  key: 'MAE',
-                  header: 'MAE',
-                  align: 'end',
-                  renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.MAE)}</Text>,
-                },
-                {
-                  key: 'RMSE',
-                  header: 'RMSE',
-                  align: 'end',
-                  renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.RMSE)}</Text>,
-                },
-                {
-                  key: 'MAPE',
-                  header: 'MAPE %',
-                  align: 'end',
-                  renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.MAPE, '%')}</Text>,
-                },
-                {
-                  key: 'Forecast Bias',
-                  header: 'Bias %',
-                  align: 'end',
-                  renderCell: (r) => (
-                    <Text hasTabularNumbers>{fmtMetric(r['Forecast Bias'], '%')}</Text>
-                  ),
-                },
-                { key: 'Model Rank', header: 'Rank', align: 'end' },
-                {
-                  key: 'Selection Status',
-                  header: 'Selection Status',
-                  renderCell: (r) => {
-                    const st = String(r['Selection Status'] || r['Model Status'] || '');
-                    const variant = st.includes('Best Fit (Active)')
-                      ? 'success'
-                      : st.includes('Manual')
-                        ? 'warning'
-                        : r['Model Status'] === 'Valid'
-                          ? 'neutral'
-                          : 'error';
-                    return <Badge label={st} variant={variant} />;
+            <div className="fc-frozen-table">
+              <Table
+                data={allComparisonRows}
+                idKey="__id"
+                density="compact"
+                isStriped
+                hasHover
+                columns={[
+                  { key: 'Product ID', header: 'Product' },
+                  { key: 'Location ID', header: 'Location' },
+                  { key: 'Model Name', header: 'Model Name' },
+                  {
+                    key: 'WAPE',
+                    header: 'WAPE %',
+                    align: 'end',
+                    renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.WAPE, '%')}</Text>,
                   },
-                },
-                { key: 'Status Reason', header: 'Notes' },
-              ]}
-            />
+                  {
+                    key: 'MAE',
+                    header: 'MAE',
+                    align: 'end',
+                    renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.MAE)}</Text>,
+                  },
+                  {
+                    key: 'RMSE',
+                    header: 'RMSE',
+                    align: 'end',
+                    renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.RMSE)}</Text>,
+                  },
+                  {
+                    key: 'MAPE',
+                    header: 'MAPE %',
+                    align: 'end',
+                    renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.MAPE, '%')}</Text>,
+                  },
+                  {
+                    key: 'Forecast Bias',
+                    header: 'Bias %',
+                    align: 'end',
+                    renderCell: (r) => (
+                      <Text hasTabularNumbers>{fmtMetric(r['Forecast Bias'], '%')}</Text>
+                    ),
+                  },
+                  { key: 'Model Rank', header: 'Rank', align: 'end' },
+                  {
+                    key: 'Selection Status',
+                    header: 'Selection Status',
+                    renderCell: (r) => {
+                      const st = String(r['Selection Status'] || r['Model Status'] || '');
+                      const variant = st.includes('Best Fit (Active)')
+                        ? 'success'
+                        : st.includes('Manual')
+                          ? 'warning'
+                          : r['Model Status'] === 'Valid'
+                            ? 'neutral'
+                            : 'error';
+                      return <Badge label={st} variant={variant} />;
+                    },
+                  },
+                  { key: 'Status Reason', header: 'Notes' },
+                ]}
+              />
+            </div>
           ) : null}
 
           {activeTab === 'workbench' ? (
@@ -534,53 +536,55 @@ export function ForecastResultsPage({
                 <Heading level={4} weight="semibold">
                   Period-by-Period Table · {selectedSeries}
                 </Heading>
-                <Table
-                  data={selectedPeriodRows}
-                  idKey="__id"
-                  density="compact"
-                  isStriped
-                  columns={[
-                    { key: 'Period', header: 'Period' },
-                    {
-                      key: 'Record Type',
-                      header: 'Type',
-                      renderCell: (r) => (
-                        <Badge
-                          label={String(r['Record Type'])}
-                          variant={r['Record Type'] === 'Actual' ? 'neutral' : 'info'}
-                        />
-                      ),
-                    },
-                    {
-                      key: 'Actual',
-                      header: 'Actual',
-                      align: 'end',
-                      renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.Actual)}</Text>,
-                    },
-                    {
-                      key: 'Forecast',
-                      header: 'Forecast',
-                      align: 'end',
-                      renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.Forecast)}</Text>,
-                    },
-                    {
-                      key: 'Lower Bound',
-                      header: 'Lower Bound',
-                      align: 'end',
-                      renderCell: (r) => (
-                        <Text hasTabularNumbers>{fmtMetric(r['Lower Bound'])}</Text>
-                      ),
-                    },
-                    {
-                      key: 'Upper Bound',
-                      header: 'Upper Bound',
-                      align: 'end',
-                      renderCell: (r) => (
-                        <Text hasTabularNumbers>{fmtMetric(r['Upper Bound'])}</Text>
-                      ),
-                    },
-                  ]}
-                />
+                <div className="fc-frozen-table">
+                  <Table
+                    data={selectedPeriodRows}
+                    idKey="__id"
+                    density="compact"
+                    isStriped
+                    columns={[
+                      { key: 'Period', header: 'Period' },
+                      {
+                        key: 'Record Type',
+                        header: 'Type',
+                        renderCell: (r) => (
+                          <Badge
+                            label={String(r['Record Type'])}
+                            variant={r['Record Type'] === 'Actual' ? 'neutral' : 'info'}
+                          />
+                        ),
+                      },
+                      {
+                        key: 'Actual',
+                        header: 'Actual',
+                        align: 'end',
+                        renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.Actual)}</Text>,
+                      },
+                      {
+                        key: 'Forecast',
+                        header: 'Forecast',
+                        align: 'end',
+                        renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.Forecast)}</Text>,
+                      },
+                      {
+                        key: 'Lower Bound',
+                        header: 'Lower Bound',
+                        align: 'end',
+                        renderCell: (r) => (
+                          <Text hasTabularNumbers>{fmtMetric(r['Lower Bound'])}</Text>
+                        ),
+                      },
+                      {
+                        key: 'Upper Bound',
+                        header: 'Upper Bound',
+                        align: 'end',
+                        renderCell: (r) => (
+                          <Text hasTabularNumbers>{fmtMetric(r['Upper Bound'])}</Text>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
               </VStack>
             </VStack>
           ) : null}
@@ -627,15 +631,17 @@ export function ForecastResultsPage({
                     description="All series are currently using their automatically selected Best Fit models."
                   />
                 ) : (
-                  <Table
-                    data={auditRows}
-                    idKey="__id"
-                    density="compact"
-                    isStriped
-                    columns={Object.keys(auditRows[0])
-                      .filter((k) => k !== '__id')
-                      .map((col) => ({ key: col, header: col }))}
-                  />
+                  <div className="fc-frozen-table">
+                    <Table
+                      data={auditRows}
+                      idKey="__id"
+                      density="compact"
+                      isStriped
+                      columns={Object.keys(auditRows[0])
+                        .filter((k) => k !== '__id')
+                        .map((col) => ({ key: col, header: col }))}
+                    />
+                  </div>
                 )}
               </VStack>
             </VStack>

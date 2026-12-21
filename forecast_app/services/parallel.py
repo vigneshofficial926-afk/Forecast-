@@ -1,6 +1,6 @@
 """Cross-platform CPU-parallel execution engine for Forecastr series forecasting.
 
-Pure Python (no Streamlit imports) so Windows ``spawn`` workers stay lean and
+Pure Python worker module so Windows ``spawn`` workers stay lean and
 fast, reuse a single lazily created module-level ``ProcessPoolExecutor``, cap
 BLAS/OpenMP threads per worker, and cleanly fall back to serial execution on
 small batches or pool failures.
@@ -396,7 +396,7 @@ def execute_series_tasks(
                 progress_callback(idx, total)
         return serial_results
     except BaseException:
-        # Handle Streamlit StopException / user refresh / interrupts without wedging the shared pool
+        # Handle cancellation / user interrupts without wedging the shared pool
         for fut in futures:
             fut.cancel()
         reset_worker_pool()

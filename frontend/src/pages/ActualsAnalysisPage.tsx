@@ -1203,14 +1203,16 @@ export function ActualsAnalysisPage({
                         />
                       </Grid>
 
-                      <Table
-                        data={pivotTableRows}
-                        columns={pivotColumns}
-                        idKey="__rowId"
-                        density="compact"
-                        isStriped
-                        hasHover
-                      />
+                      <div className="fc-frozen-table">
+                        <Table
+                          data={pivotTableRows}
+                          columns={pivotColumns}
+                          idKey="__rowId"
+                          density="compact"
+                          isStriped
+                          hasHover
+                        />
+                      </div>
                     </VStack>
                   ) : null}
                 </VStack>

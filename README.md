@@ -1,6 +1,6 @@
 # Forecastr — Statistical Demand Forecasting MVP
 
-A modular Python & Streamlit web application for uploading historical sales actuals, validating and aggregating demand time series (Weekly or Monthly), backtesting 9 statistical forecasting algorithms chronologically, comparing accuracy, and exporting structured 5-sheet Excel reports.
+A modular **Meta Astryx** React + **FastAPI** web application for uploading historical sales actuals, validating and aggregating demand time series (Weekly or Monthly), backtesting 9 statistical forecasting algorithms chronologically, comparing accuracy, and exporting structured 5-sheet Excel reports.
 
 ## Four-Stage Workflow
 
@@ -9,27 +9,45 @@ A modular Python & Streamlit web application for uploading historical sales actu
 3. **Forecast Configuration**: Configure frequency, horizon, product/location scope, backtesting, parameters, and run **Run All Models (9)** or **Run Selected Models**.
 4. **Forecast Results**: Automatic Best Fit model selection, Dashboard/Chart/Grid views (Workbench + Model Comparison + Period Grid), manual model overrides with SQLite audit history, and 5-sheet Excel report download.
 
-## Setup & Run
+## Setup & Build
+
+### 1. Python Backend Dependencies
 
 ```powershell
 .\.venv\Scripts\pip.exe install -r requirements.txt
-.\.venv\Scripts\streamlit.exe run app.py
 ```
 
-## Run Unit Tests
+### 2. Meta Astryx Frontend (Build Static Assets)
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+cd frontend
+npm install
+npm run build
 ```
 
-## Deploy Online (Streamlit Community Cloud)
+## Run the Application
 
-1. Create a new GitHub repository and push this project:
-   ```powershell
-   git remote add origin https://github.com/<your-username>/<your-repo>.git
-   git branch -M main
-   git push -u origin main
-   ```
-2. Sign in to [share.streamlit.io](https://share.streamlit.io) with GitHub and click **Create app**.
-3. Select your repository, branch `main`, and main file path `app.py`, then click **Deploy**.
+Start the FastAPI backend (which serves the built Meta Astryx React app from `frontend/dist` when present):
 
+```powershell
+.\.venv\Scripts\uvicorn.exe forecast_app.api.server:app --host 127.0.0.1 --port 8000
+```
+
+Or using `uvicorn` directly from an activated environment:
+
+```powershell
+uvicorn forecast_app.api.server:app --host 127.0.0.1 --port 8000
+```
+
+For frontend hot-reload during development, run Vite alongside FastAPI:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+## Run Unit & API Tests
+
+```powershell
+.\.venv\Scripts\pytest.exe -v
+```

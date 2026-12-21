@@ -421,4 +421,28 @@
     color: #475569;
     border: 1px solid #cbd5e1;
   }
+
+  .fc-frozen-table {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .fc-frozen-table .astryx-table-scroll-wrapper {
+    max-height: 520px;
+    overflow: auto !important;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    margin-inline: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .fc-frozen-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background-color: #f8fafc;
+    box-shadow: 0 1px 0 #e2e8f0;
+  }
 }

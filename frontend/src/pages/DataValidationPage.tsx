@@ -320,114 +320,116 @@ export function DataValidationPage({
                   />
                 ) : (
                   <VStack gap={3}>
-                    <Table
-                      data={flaggedRowsWithId}
-                      idKey="__id"
-                      density="compact"
-                      hasHover
-                      columns={[
-                        {
-                          key: '_source_row',
-                          header: 'Row #',
-                          renderCell: (row) => (
-                            <Text type="code" size="xsm" hasTabularNumbers>
-                              {String(row._source_row ?? '')}
-                            </Text>
-                          ),
-                        },
-                        {
-                          key: 'Flagged Issues',
-                          header: 'Issue(s)',
-                          renderCell: (row) => (
-                            <Badge label={String(row['Flagged Issues'] ?? 'Issue')} variant="warning" />
-                          ),
-                        },
-                        {
-                          key: 'Date',
-                          header: 'Date (Edit)',
-                          renderCell: (row) => {
-                            const src = Number(row._source_row);
-                            const edited = rowEdits[src]?.Date ?? row.Date ?? '';
-                            return (
-                              <input
-                                type="text"
-                                className="fc-inline-edit-input"
-                                value={String(edited)}
-                                onChange={(e) => updateRowEdit(src, 'Date', e.target.value)}
-                              />
-                            );
+                    <div className="fc-frozen-table">
+                      <Table
+                        data={flaggedRowsWithId}
+                        idKey="__id"
+                        density="compact"
+                        hasHover
+                        columns={[
+                          {
+                            key: '_source_row',
+                            header: 'Row #',
+                            renderCell: (row) => (
+                              <Text type="code" size="xsm" hasTabularNumbers>
+                                {String(row._source_row ?? '')}
+                              </Text>
+                            ),
                           },
-                        },
-                        {
-                          key: 'Product ID',
-                          header: 'Product ID (Edit)',
-                          renderCell: (row) => {
-                            const src = Number(row._source_row);
-                            const edited = rowEdits[src]?.['Product ID'] ?? row['Product ID'] ?? '';
-                            return (
-                              <input
-                                type="text"
-                                className="fc-inline-edit-input"
-                                value={String(edited)}
-                                onChange={(e) => updateRowEdit(src, 'Product ID', e.target.value)}
-                              />
-                            );
+                          {
+                            key: 'Flagged Issues',
+                            header: 'Issue(s)',
+                            renderCell: (row) => (
+                              <Badge label={String(row['Flagged Issues'] ?? 'Issue')} variant="warning" />
+                            ),
                           },
-                        },
-                        {
-                          key: 'Location ID',
-                          header: 'Location (Edit)',
-                          renderCell: (row) => {
-                            const src = Number(row._source_row);
-                            const edited = rowEdits[src]?.['Location ID'] ?? row['Location ID'] ?? '';
-                            return (
-                              <input
-                                type="text"
-                                className="fc-inline-edit-input"
-                                value={String(edited)}
-                                onChange={(e) => updateRowEdit(src, 'Location ID', e.target.value)}
-                              />
-                            );
+                          {
+                            key: 'Date',
+                            header: 'Date (Edit)',
+                            renderCell: (row) => {
+                              const src = Number(row._source_row);
+                              const edited = rowEdits[src]?.Date ?? row.Date ?? '';
+                              return (
+                                <input
+                                  type="text"
+                                  className="fc-inline-edit-input"
+                                  value={String(edited)}
+                                  onChange={(e) => updateRowEdit(src, 'Date', e.target.value)}
+                                />
+                              );
+                            },
                           },
-                        },
-                        {
-                          key: 'Actual Sales Quantity',
-                          header: 'Quantity (Edit)',
-                          renderCell: (row) => {
-                            const src = Number(row._source_row);
-                            const edited =
-                              rowEdits[src]?.['Actual Sales Quantity'] ??
-                              row['Actual Sales Quantity'] ??
-                              '';
-                            return (
-                              <input
-                                type="text"
-                                className="fc-inline-edit-input"
-                                value={String(edited)}
-                                onChange={(e) =>
-                                  updateRowEdit(src, 'Actual Sales Quantity', e.target.value)
-                                }
-                              />
-                            );
+                          {
+                            key: 'Product ID',
+                            header: 'Product ID (Edit)',
+                            renderCell: (row) => {
+                              const src = Number(row._source_row);
+                              const edited = rowEdits[src]?.['Product ID'] ?? row['Product ID'] ?? '';
+                              return (
+                                <input
+                                  type="text"
+                                  className="fc-inline-edit-input"
+                                  value={String(edited)}
+                                  onChange={(e) => updateRowEdit(src, 'Product ID', e.target.value)}
+                                />
+                              );
+                            },
                           },
-                        },
-                        {
-                          key: 'Exclude',
-                          header: 'Exclude',
-                          renderCell: (row) => {
-                            const src = Number(row._source_row);
-                            return (
-                              <CheckboxInput
-                                label={`Exclude row ${src}`}
-                                isLabelHidden
-                                value={excludeRows.includes(src)}
-                                onChange={(checked) => toggleExcludeRow(src, checked)}
-                              />
-                            );
+                          {
+                            key: 'Location ID',
+                            header: 'Location (Edit)',
+                            renderCell: (row) => {
+                              const src = Number(row._source_row);
+                              const edited = rowEdits[src]?.['Location ID'] ?? row['Location ID'] ?? '';
+                              return (
+                                <input
+                                  type="text"
+                                  className="fc-inline-edit-input"
+                                  value={String(edited)}
+                                  onChange={(e) => updateRowEdit(src, 'Location ID', e.target.value)}
+                                />
+                              );
+                            },
                           },
-                        },
-                      ]}
-                    />
+                          {
+                            key: 'Actual Sales Quantity',
+                            header: 'Quantity (Edit)',
+                            renderCell: (row) => {
+                              const src = Number(row._source_row);
+                              const edited =
+                                rowEdits[src]?.['Actual Sales Quantity'] ??
+                                row['Actual Sales Quantity'] ??
+                                '';
+                              return (
+                                <input
+                                  type="text"
+                                  className="fc-inline-edit-input"
+                                  value={String(edited)}
+                                  onChange={(e) =>
+                                    updateRowEdit(src, 'Actual Sales Quantity', e.target.value)
+                                  }
+                                />
+                              );
+                            },
+                          },
+                          {
+                            key: 'Exclude',
+                            header: 'Exclude',
+                            renderCell: (row) => {
+                              const src = Number(row._source_row);
+                              return (
+                                <CheckboxInput
+                                  label={`Exclude row ${src}`}
+                                  isLabelHidden
+                                  value={excludeRows.includes(src)}
+                                  onChange={(checked) => toggleExcludeRow(src, checked)}
+                                />
+                              );
+                            },
+                          },
+                        ]}
+                      />
+                    </div>
 
                     <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
                       <CheckboxInput
@@ -455,20 +457,22 @@ export function DataValidationPage({
                     description="Your dataset has zero recorded validation warnings or errors."
                   />
                 ) : (
-                  <Table
-                    data={issuesWithId}
-                    idKey="__id"
-                    density="compact"
-                    isStriped
-                    columns={[
-                      { key: 'Source Row', header: 'Row #' },
-                      { key: 'Issue Type', header: 'Issue Type' },
-                      { key: 'Severity', header: 'Severity' },
-                      { key: 'Product ID', header: 'Product ID' },
-                      { key: 'Location ID', header: 'Location ID' },
-                      { key: 'Details', header: 'Details' },
-                    ]}
-                  />
+                  <div className="fc-frozen-table">
+                    <Table
+                      data={issuesWithId}
+                      idKey="__id"
+                      density="compact"
+                      isStriped
+                      columns={[
+                        { key: 'Source Row', header: 'Row #' },
+                        { key: 'Issue Type', header: 'Issue Type' },
+                        { key: 'Severity', header: 'Severity' },
+                        { key: 'Product ID', header: 'Product ID' },
+                        { key: 'Location ID', header: 'Location ID' },
+                        { key: 'Details', header: 'Details' },
+                      ]}
+                    />
+                  </div>
                 )
               ) : null}
 
@@ -480,15 +484,17 @@ export function DataValidationPage({
                     description="Every Product + Location time series has continuous periods."
                   />
                 ) : (
-                  <Table
-                    data={missingWithId}
-                    idKey="__id"
-                    density="compact"
-                    isStriped
-                    columns={Object.keys(missingWithId[0])
-                      .filter((k) => k !== '__id')
-                      .map((col) => ({ key: col, header: col }))}
-                  />
+                  <div className="fc-frozen-table">
+                    <Table
+                      data={missingWithId}
+                      idKey="__id"
+                      density="compact"
+                      isStriped
+                      columns={Object.keys(missingWithId[0])
+                        .filter((k) => k !== '__id')
+                        .map((col) => ({ key: col, header: col }))}
+                    />
+                  </div>
                 )
               ) : null}
             </VStack>
