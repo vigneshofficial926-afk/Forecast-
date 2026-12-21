@@ -308,7 +308,8 @@
 
   .fc-wb-sticky-2 {
     position: sticky;
-    left: 120px;
+    /* Set from the measured width of column 1 in ForecastWorkbenchCard */
+    left: var(--fc-wb-sticky-2-left, 120px);
     min-width: 120px;
     width: 120px;
     z-index: 2;
@@ -317,9 +318,11 @@
     box-shadow: 2px 0 6px rgba(15, 42, 74, 0.06);
   }
 
-  .fc-wb-table thead th.fc-wb-sticky-1,
-  .fc-wb-table thead th.fc-wb-sticky-2,
-  .fc-wb-table thead th.fc-wb-sticky-group {
+  /* Must out-rank the thead tr.fc-wb-*-row th { z-index: 4 } rules above,
+     otherwise scrolling header cells paint over the frozen ones. */
+  .fc-wb-table thead tr.fc-wb-col-row th.fc-wb-sticky-1,
+  .fc-wb-table thead tr.fc-wb-col-row th.fc-wb-sticky-2,
+  .fc-wb-table thead tr.fc-wb-group-row th.fc-wb-sticky-group {
     z-index: 6;
   }
 
