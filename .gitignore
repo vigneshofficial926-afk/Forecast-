@@ -10,7 +10,8 @@ __pycache__/
 .pytest_cache/
 
 # Local SQLite database and generated artifacts
-data/
+# Anchored to the repo root so it does not hide the forecast_app/data/ package
+/data/
 *.db
 *.sqlite
 *.sqlite3
