@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -83,6 +83,30 @@ export function ForecastWorkbenchCard({
     });
   }, [rows, searchQuery]);
 
+  // Column 2 (Location ID) is frozen at the left edge of the scroll area,
+  // offset by the width of column 1. Column 1 grows with long Product IDs, so its
+  // real width is measured instead of assuming a fixed 120px; otherwise column
+  // 2 slides over column 1 while scrolling horizontally.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const firstColHeaderRef = useRef<HTMLTableCellElement>(null);
+  const hasRows = filteredRows.length > 0;
+
+  useLayoutEffect(() => {
+    const scrollEl = scrollRef.current;
+    const firstColEl = firstColHeaderRef.current;
+    if (!scrollEl || !firstColEl) return undefined;
+
+    const syncOffset = () => {
+      const width = firstColEl.getBoundingClientRect().width;
+      scrollEl.style.setProperty('--fc-wb-sticky-2-left', `${width}px`);
+    };
+    syncOffset();
+
+    const observer = new ResizeObserver(syncOffset);
+    observer.observe(firstColEl);
+    return () => observer.disconnect();
+  }, [hasRows]);
+
   const eligibilityPillClass = (status: string): string => {
     const lower = status.toLowerCase();
     if (lower.includes('ineligible') || lower.includes('insufficient')) {
@@ -142,7 +166,7 @@ export function ForecastWorkbenchCard({
             }
           />
         ) : (
-          <div className="fc-wb-scroll">
+          <div className="fc-wb-scroll" ref={scrollRef}>
             <table className="fc-wb-table">
               <thead>
                 <tr className="fc-wb-group-row">
@@ -183,6 +207,7 @@ export function ForecastWorkbenchCard({
                     return (
                       <th
                         key={col.key}
+                        ref={isSticky1 ? firstColHeaderRef : undefined}
                         className={cls}
                         style={{ minWidth: col.minWidth }}
                         title={col.fullLabel}

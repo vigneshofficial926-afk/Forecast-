@@ -9,16 +9,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@astryxdesign/core": "latest",
-    "@astryxdesign/theme-neutral": "latest",
-    "@stylexjs/stylex": "latest",
+    "@astryxdesign/core": "0.7.26",
+    "@astryxdesign/theme-neutral": "0.7.26",
+    "@stylexjs/stylex": "0.19.2",
     "lucide-react": "^0.475.0",
     "plotly.js-dist-min": "^3.0.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@astryxdesign/cli": "latest",
+    "@astryxdesign/cli": "0.7.26",
     "@types/node": "^22.10.0",
     "@types/plotly.js": "^2.35.0",
     "@types/react": "^19.0.0",
