@@ -7,6 +7,7 @@ import streamlit as st
 from forecast_app.config import (
     ACCENT_BLUE,
     BORDER_COLOR,
+    ENABLE_MOTION,
     MUTED_TEXT,
     NAVY_PRIMARY,
     NAVY_SECONDARY,
@@ -14,6 +15,202 @@ from forecast_app.config import (
     SURFACE_BG,
     WHITE_BG,
 )
+
+# ---------------------------------------------------------------------------
+# Reusable CSS Motion System (pure CSS, GPU transform/opacity only, ~180 lines)
+# ---------------------------------------------------------------------------
+MOTION_CSS = """
+<style>
+/* === Motion system === */
+:root {
+    --motion: 1;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --dur-fast: 150ms;
+    --dur-med: 250ms;
+    --dur-chart: 300ms;
+}
+
+@keyframes fcFadeUp {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fcFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes fcScaleIn {
+    from { opacity: 0; transform: scale(0.6); }
+    to { opacity: 1; transform: scale(1); }
+}
+@keyframes fcBarScaleY {
+    from { opacity: 0; transform: scaleY(0); }
+    to { opacity: 1; transform: scaleY(1); }
+}
+@keyframes fcShake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-3px); }
+    75% { transform: translateX(3px); }
+}
+@keyframes fcSlideDownFade {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fcToastIn {
+    from { opacity: 0; transform: translateX(14px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+@keyframes fcShimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+}
+@keyframes fcPulse {
+    0%, 100% { opacity: 0.65; }
+    50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    /* 1. Page & stage transitions + capped stagger (steps 1..6 by 40ms) */
+    [data-testid="stMainBlockContainer"] {
+        animation: fcFadeUp var(--dur-med) var(--ease) both;
+    }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(-n+6) {
+        animation: fcFadeUp var(--dur-med) var(--ease) backwards;
+    }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(1) { animation-delay: 0ms; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(2) { animation-delay: 40ms; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(3) { animation-delay: 80ms; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(4) { animation-delay: 120ms; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(5) { animation-delay: 160ms; }
+    [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] > :is(.element-container, [data-testid="stElementContainer"]):nth-child(6) { animation-delay: 200ms; }
+
+    /* 2. Sidebar navigation */
+    section[data-testid="stSidebar"] [class*="st-key-nav_step_"]:not([class*="_locked"]) button {
+        transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease) !important;
+    }
+    section[data-testid="stSidebar"] [class*="st-key-nav_step_"]:not([class*="_locked"]) button:hover {
+        transform: translateX(2px);
+    }
+    section[data-testid="stSidebar"] [class*="st-key-nav_step_"][class*="_active"] button {
+        position: relative;
+        transform-origin: center left;
+        animation: fcFadeIn var(--dur-med) var(--ease) both;
+    }
+    section[data-testid="stSidebar"] [class*="st-key-nav_step_"][class*="_active"] button::after {
+        content: "";
+        position: absolute;
+        left: -3px;
+        top: 6px;
+        bottom: 6px;
+        width: 3px;
+        border-radius: 2px;
+        background: #14B8A6;
+        transform-origin: center;
+        animation: fcBarScaleY var(--dur-med) var(--ease) both;
+    }
+    section[data-testid="stSidebar"] [class*="st-key-nav_step_"][class*="_complete"] button::before {
+        animation: fcScaleIn 200ms var(--ease) both;
+    }
+    section[data-testid="stSidebar"] [class*="st-key-nav_step_"][class*="_locked"] button:active {
+        animation: fcShake 200ms var(--ease);
+    }
+    section[data-testid="stSidebar"] .sb-progress-fill {
+        transition: width 600ms var(--ease) !important;
+    }
+
+    /* 3. Cards, KPI tiles & expanders */
+    .kpi-card, .act-kpi {
+        animation: fcFadeUp var(--dur-med) var(--ease) both;
+        transition: transform 200ms var(--ease), box-shadow 200ms var(--ease);
+    }
+    .kpi-card:hover, .act-kpi:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 20px rgba(15, 42, 74, 0.08);
+    }
+    .kpi-value, .act-kpi-val {
+        animation: fcFadeIn 220ms var(--ease) both;
+    }
+    [data-testid="stExpander"] summary svg {
+        transition: transform 200ms var(--ease);
+    }
+    [data-testid="stExpander"] details[open] [data-testid="stExpanderDetails"] {
+        animation: fcFadeIn var(--dur-fast) var(--ease) both;
+    }
+
+    /* 4. Buttons & inputs */
+    .stButton > button {
+        transition: transform 100ms var(--ease), filter var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease) !important;
+    }
+    .stButton > button:hover {
+        filter: brightness(1.03);
+    }
+    .stButton > button:active {
+        transform: scale(0.98) !important;
+    }
+    .stButton > button[kind="primary"]:hover {
+        box-shadow: 0 4px 14px rgba(15, 42, 74, 0.25) !important;
+    }
+    [data-baseweb="select"] > div,
+    [data-baseweb="input"] > div,
+    [data-testid="stNumberInput"] > div > div {
+        transition: box-shadow var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+
+    /* 5. Tabs */
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+        transition: transform var(--dur-fast) var(--ease), width var(--dur-fast) var(--ease) !important;
+    }
+    [data-testid="stTabs"] [role="tabpanel"] {
+        animation: fcFadeIn var(--dur-fast) var(--ease) both;
+    }
+
+    /* 6. Charts & tables (outer container mount only — zero row overhead on large tables) */
+    [data-testid="stPlotlyChart"] {
+        animation: fcFadeIn var(--dur-chart) var(--ease) both;
+    }
+    [data-testid="stDataFrame"] {
+        animation: fcFadeIn 220ms var(--ease) both;
+    }
+    .wb-table tbody tr {
+        transition: background-color 120ms var(--ease);
+    }
+
+    /* 7. Upload, shimmer progress & skeleton states */
+    [data-testid="stFileUploaderDropzone"] {
+        transition: border-color 180ms var(--ease), background-color 180ms var(--ease), transform 180ms var(--ease);
+    }
+    [data-testid="stFileUploaderDropzone"] svg {
+        transition: transform 180ms var(--ease);
+    }
+    [data-testid="stFileUploaderDropzone"]:hover svg {
+        transform: translateY(-2px);
+    }
+    .fc-progress-shimmer,
+    [data-testid="stProgress"] [role="progressbar"] > div {
+        background-image: linear-gradient(90deg, rgba(20,184,166,0.9) 0%, rgba(94,234,212,1) 50%, rgba(20,184,166,0.9) 100%);
+        background-size: 200% 100%;
+        animation: fcShimmer 1.2s linear infinite;
+    }
+    .fc-skeleton {
+        animation: fcPulse 1.4s ease-in-out infinite;
+    }
+
+    /* 8. Alerts & Toasts */
+    [data-testid="stAlert"] {
+        animation: fcSlideDownFade 200ms var(--ease) both;
+    }
+    [data-testid="stToast"] {
+        animation: fcToastIn 200ms var(--ease) both;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+</style>
+"""
 
 
 def apply_enterprise_theme() -> None:
@@ -126,6 +323,8 @@ def apply_enterprise_theme() -> None:
         """,
         unsafe_allow_html=True,
     )
+    if ENABLE_MOTION:
+        st.markdown(MOTION_CSS, unsafe_allow_html=True)
 
 
 def render_page_header(title: str, subtitle: str) -> None:

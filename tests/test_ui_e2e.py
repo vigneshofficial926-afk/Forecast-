@@ -21,8 +21,9 @@ SAMPLE_CSV = ROOT_DIR / "sample_data" / "sample_sales_weekly.csv"
 class TestFourStageWorkflowUI(unittest.TestCase):
     def test_four_stage_workflow_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            db = ForecastDatabase(Path(tmp) / "four_stage_e2e.db")
             at = AppTest.from_file(str(APP_PATH), default_timeout=60)
-            at.session_state["db"] = ForecastDatabase(Path(tmp) / "four_stage_e2e.db")
+            at.session_state["db"] = db
             at.run(timeout=60)
             self.assertFalse(at.exception, msg=f"Initial Stage 1 render error: {at.exception}")
             self.assertEqual(at.session_state["active_page"], "Actuals Analysis")
@@ -102,6 +103,7 @@ class TestFourStageWorkflowUI(unittest.TestCase):
             self.assertFalse(at.exception, msg=f"Reset workflow error: {at.exception}")
             self.assertEqual(at.session_state["current_stage"], "Actuals Analysis")
             self.assertNotIn("aggregated_df", at.session_state)
+            db.close()
 
 
 if __name__ == "__main__":

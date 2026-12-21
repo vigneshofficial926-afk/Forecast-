@@ -7,3 +7,8 @@ scipy>=1.13.0
 plotly>=5.24.0
 openpyxl>=3.1.0
 pytest>=8.0.0
+rapidfuzz>=3.9.0
+
+# Optional Layer 3 AI column mapping backends:
+# sentence-transformers>=3.0.0   # or fastembed>=0.3.0 (CPU ONNX offline embeddings)
+# anthropic>=0.40.0              # optional when FORECASTR_AI_MAPPING=anthropic

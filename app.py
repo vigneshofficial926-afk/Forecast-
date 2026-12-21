@@ -16,6 +16,7 @@ from forecast_app.ui.pages import (
 )
 from forecast_app.ui.sidebar import render_enterprise_sidebar
 from forecast_app.ui.styles import apply_enterprise_theme
+from forecast_app.utils.timing import get_timings, is_debug_enabled, timed
 
 
 def _get_database() -> ForecastDatabase:
@@ -65,14 +66,27 @@ def main() -> None:
         unlocked_map=unlocked_map,
     )
 
-    if active_page == "Actuals Analysis":
-        render_actuals_analysis()
-    elif active_page == "Data Validation":
-        render_data_validation()
-    elif active_page == "Forecast Configuration":
-        render_forecast_configuration(db)
-    elif active_page == "Forecast Results":
-        render_forecast_results(db)
+    with timed(f"page:{active_page}"):
+        if active_page == "Actuals Analysis":
+            render_actuals_analysis()
+        elif active_page == "Data Validation":
+            render_data_validation()
+        elif active_page == "Forecast Configuration":
+            render_forecast_configuration(db)
+        elif active_page == "Forecast Results":
+            render_forecast_results(db)
+
+    if is_debug_enabled():
+        timings = get_timings()
+        det_debug = st.session_state.get("column_detection_debug")
+        with st.expander("Performance & Detection Debug (FORECASTR_DEBUG=1)", expanded=False):
+            if timings:
+                st.table([{"Stage": k, "Seconds": f"{v:.4f}s"} for k, v in timings.items()])
+            else:
+                st.caption("No stage timings recorded yet.")
+            if det_debug:
+                st.markdown("**Column Detection Trace**")
+                st.json(det_debug)
 
 
 if __name__ == "__main__":

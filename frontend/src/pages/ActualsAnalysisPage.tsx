@@ -23,6 +23,7 @@ import {
   Calendar,
   CalendarDays,
   CalendarRange,
+  Check,
   Download,
   FileSpreadsheet,
   RotateCcw,
@@ -32,6 +33,7 @@ import type { Data, Layout } from 'plotly.js';
 import {
   downloadPivotExcel,
   fetchActualsAnalytics,
+  fetchUploadProgress,
   inspectExcelSheets,
   type MissingColumnField,
   uploadActualsFile,
@@ -66,6 +68,37 @@ const fmtNum = (val: number | null | undefined, digits = 0): string => {
   });
 };
 
+type UploadStatus = 'idle' | 'processing' | 'done' | 'error';
+
+const UPLOAD_STEPS = [
+  'Reading file',
+  'Detecting columns',
+  'Cleaning data',
+  'Aggregating by period',
+  'Finalizing',
+] as const;
+
+const formatFileSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+async function computeFileHash(file: File): Promise<string> {
+  try {
+    if (window.crypto?.subtle) {
+      const buf = await file.arrayBuffer();
+      const digest = await window.crypto.subtle.digest('SHA-256', buf);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback metadata fingerprint when subtle crypto is unavailable
+  }
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
+
 export function ActualsAnalysisPage({
   summary,
   onSessionUpdated,
@@ -73,21 +106,45 @@ export function ActualsAnalysisPage({
   onContinueToValidation,
 }: ActualsAnalysisPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const uploadLockRef = useRef<boolean>(false);
 
   const [isDragging, setIsDragging] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<UploadStatus>(summary ? 'done' : 'idle');
   const [fileInputKey, setFileInputKey] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [activeFileInfo, setActiveFileInfo] = useState<{ name: string; size: number } | null>(null);
+  const [uploadStep, setUploadStep] = useState<string>('Reading file');
+  const [uploadPct, setUploadPct] = useState<number>(0);
+  const [loadedFileSignature, setLoadedFileSignature] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [pendingFileHash, setPendingFileHash] = useState<string | null>(null);
   const [sheetOptions, setSheetOptions] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
   const [safetyNet, setSafetyNet] = useState<{
     file: File;
+    fileHash: string;
     sheetName: string | null;
     missingFields: MissingColumnField[];
     availableColumns: string[];
   } | null>(null);
   const [safetyOverrides, setSafetyOverrides] = useState<Record<string, string>>({});
+
+  const isProcessing = uploadStatus === 'processing';
+  const isUploaderLocked = isProcessing || Boolean(pendingFile) || Boolean(safetyNet);
+
+  // Prevent browser from navigating away if files are dropped outside dropzone or while locked
+  useEffect(() => {
+    const preventWindowDrop = (e: DragEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', preventWindowDrop);
+    window.addEventListener('drop', preventWindowDrop);
+    return () => {
+      window.removeEventListener('dragover', preventWindowDrop);
+      window.removeEventListener('drop', preventWindowDrop);
+    };
+  }, []);
 
   // Analytics filter state
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
@@ -114,8 +171,13 @@ export function ActualsAnalysisPage({
   useEffect(() => {
     if (!summary) {
       setAnalytics(null);
+      setLoadedFileSignature(null);
+      if (uploadStatus === 'done') {
+        setUploadStatus('idle');
+      }
       return;
     }
+    setUploadStatus((prev) => (prev === 'processing' ? prev : 'done'));
     setSelectedProducts(summary.products);
     setSelectedLocations(summary.locations);
     setStartDate(summary.min_date);
@@ -182,6 +244,7 @@ export function ActualsAnalysisPage({
 
   const clearWorksheetPickerState = () => {
     setPendingFile(null);
+    setPendingFileHash(null);
     setSheetOptions([]);
     setSelectedSheet('');
   };
@@ -190,13 +253,38 @@ export function ActualsAnalysisPage({
     setFileInputKey((k) => k + 1);
   };
 
+  const handleCancelUpload = () => {
+    uploadLockRef.current = false;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    clearWorksheetPickerState();
+    setSafetyNet(null);
+    setSafetyOverrides({});
+    setActiveFileInfo(null);
+    setUploadError(null);
+    setUploadPct(0);
+    setUploadStep('Reading file');
+    setUploadStatus(summary ? 'done' : 'idle');
+    resetFileUploader();
+  };
+
   const handleUploadFailure = (
     err: unknown,
     file: File,
+    fileHash: string,
     sheetName: string | null,
   ) => {
+    uploadLockRef.current = false;
     clearWorksheetPickerState();
     resetFileUploader();
+    setActiveFileInfo(null);
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      setUploadStatus(summary ? 'done' : 'idle');
+      return;
+    }
+    setUploadStatus('error');
     if (err instanceof UploadMissingColumnsError) {
       setUploadError(err.message);
       const defaults: Record<string, string> = {};
@@ -208,6 +296,7 @@ export function ActualsAnalysisPage({
       setSafetyOverrides(defaults);
       setSafetyNet({
         file,
+        fileHash,
         sheetName,
         missingFields: err.missingFields,
         availableColumns: err.availableColumns,
@@ -219,7 +308,96 @@ export function ActualsAnalysisPage({
     }
   };
 
+  const runUploadWithProgress = async (
+    file: File,
+    fileHash: string,
+    sheetName: string | null,
+    manualOverrides?: Record<string, string>,
+  ) => {
+    const signature = `${fileHash}::${sheetName || ''}`;
+    if (summary && loadedFileSignature === signature && !manualOverrides) {
+      uploadLockRef.current = false;
+      clearWorksheetPickerState();
+      resetFileUploader();
+      setUploadStatus('done');
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const uploadId = `up-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+
+    setUploadStatus('processing');
+    setActiveFileInfo({ name: file.name, size: file.size });
+    setUploadStep('Reading file');
+    setUploadPct(0);
+    setUploadError(null);
+
+    const pollTimer = window.setInterval(() => {
+      if (controller.signal.aborted) return;
+      void fetchUploadProgress(uploadId, controller.signal)
+        .then((prog) => {
+          if (prog.step && prog.step !== 'Error') {
+            setUploadStep(prog.step);
+          }
+          if (typeof prog.progress === 'number') {
+            setUploadPct(prog.progress);
+          }
+        })
+        .catch(() => {});
+    }, 250);
+
+    let succeeded = false;
+    try {
+      const nextSummary = await uploadActualsFile(
+        file,
+        sheetName,
+        summary?.session_id,
+        manualOverrides,
+        uploadId,
+        controller.signal,
+      );
+      succeeded = true;
+      setUploadStep('Finalizing');
+      setUploadPct(100);
+      setLoadedFileSignature(signature);
+      setSafetyNet(null);
+      setSafetyOverrides({});
+      clearWorksheetPickerState();
+      resetFileUploader();
+      setUploadStatus('done');
+      uploadLockRef.current = false;
+      onSessionUpdated(nextSummary);
+    } catch (err) {
+      handleUploadFailure(err, file, fileHash, sheetName);
+    } finally {
+      uploadLockRef.current = false;
+      window.clearInterval(pollTimer);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setActiveFileInfo(null);
+      if (!succeeded && !controller.signal.aborted) {
+        setUploadStatus((prev) => (prev === 'processing' ? 'error' : prev));
+      }
+    }
+  };
+
+  const handleFilesSelected = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    if (fileList.length > 1) {
+      resetFileUploader();
+      setUploadStatus('error');
+      setUploadError('Only one file can be uploaded at a time. Please select a single CSV or XLSX file.');
+      return;
+    }
+    await handleFileChosen(fileList[0]);
+  };
+
   const handleFileChosen = async (file: File) => {
+    if (uploadLockRef.current || isUploaderLocked) return;
+    uploadLockRef.current = true;
+
     setUploadError(null);
     setSafetyNet(null);
     setSafetyOverrides({});
@@ -227,77 +405,126 @@ export function ActualsAnalysisPage({
 
     const lower = file.name.toLowerCase();
     if (!lower.endsWith('.csv') && !lower.endsWith('.xlsx')) {
+      uploadLockRef.current = false;
       resetFileUploader();
+      setUploadStatus('error');
       setUploadError('Unsupported file type. Please upload a .csv or .xlsx file.');
       return;
     }
 
-    setIsUploading(true);
-    try {
-      if (lower.endsWith('.xlsx')) {
-        const sheets = await inspectExcelSheets(file);
+    const fileHash = await computeFileHash(file);
+    if (summary && loadedFileSignature === `${fileHash}::`) {
+      uploadLockRef.current = false;
+      resetFileUploader();
+      setUploadStatus('done');
+      return;
+    }
+
+    if (lower.endsWith('.xlsx')) {
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setUploadStatus('processing');
+      setActiveFileInfo({ name: file.name, size: file.size });
+      setUploadStep('Reading file');
+      setUploadPct(0);
+      try {
+        const sheets = await inspectExcelSheets(file, controller.signal);
         if (sheets.length > 1) {
           setPendingFile(file);
+          setPendingFileHash(fileHash);
           setSheetOptions(sheets);
           setSelectedSheet(sheets[0]);
-          setIsUploading(false);
+          setActiveFileInfo(null);
+          setUploadStatus(summary ? 'done' : 'idle');
+          abortControllerRef.current = null;
+          uploadLockRef.current = false;
           return;
         }
+      } catch (err) {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        handleUploadFailure(err, file, fileHash, null);
+        return;
       }
-      const nextSummary = await uploadActualsFile(file, null, summary?.session_id);
-      resetFileUploader();
-      onSessionUpdated(nextSummary);
-    } catch (err) {
-      handleUploadFailure(err, file, null);
-    } finally {
-      setIsUploading(false);
     }
+
+    await runUploadWithProgress(file, fileHash, null);
   };
 
   const handleUploadSelectedSheet = async () => {
-    if (!pendingFile) return;
+    if (!pendingFile || uploadLockRef.current || isProcessing) return;
+    uploadLockRef.current = true;
     const fileToUpload = pendingFile;
+    const hashToUpload = pendingFileHash || (await computeFileHash(fileToUpload));
     const sheetToUpload = selectedSheet || null;
-    setIsUploading(true);
-    setUploadError(null);
-    setSafetyNet(null);
-    try {
-      const nextSummary = await uploadActualsFile(
-        fileToUpload,
-        sheetToUpload,
-        summary?.session_id,
-      );
-      clearWorksheetPickerState();
-      resetFileUploader();
-      onSessionUpdated(nextSummary);
-    } catch (err) {
-      handleUploadFailure(err, fileToUpload, sheetToUpload);
-    } finally {
-      setIsUploading(false);
-    }
+    await runUploadWithProgress(fileToUpload, hashToUpload, sheetToUpload);
   };
 
   const handleSafetyNetContinue = async () => {
-    if (!safetyNet) return;
-    setIsUploading(true);
-    setUploadError(null);
-    try {
-      const nextSummary = await uploadActualsFile(
-        safetyNet.file,
-        safetyNet.sheetName,
-        summary?.session_id,
-        safetyOverrides,
-      );
-      setSafetyNet(null);
-      setSafetyOverrides({});
-      clearWorksheetPickerState();
-      resetFileUploader();
-      onSessionUpdated(nextSummary);
-    } catch (err) {
-      handleUploadFailure(err, safetyNet.file, safetyNet.sheetName);
-    } finally {
-      setIsUploading(false);
-    }
+    if (!safetyNet || uploadLockRef.current || isProcessing) return;
+    uploadLockRef.current = true;
+    await runUploadWithProgress(
+      safetyNet.file,
+      safetyNet.fileHash,
+      safetyNet.sheetName,
+      safetyOverrides,
+    );
+  };
+
+  const renderInlineProgressCard = () => {
+    const currentIdx = Math.max(
+      0,
+      UPLOAD_STEPS.indexOf(uploadStep as (typeof UPLOAD_STEPS)[number]),
+    );
+    const isDeterminate = uploadPct > 0;
+    return (
+      <div className="fc-upload-progress-card" role="status" aria-live="polite">
+        <div className="fc-upload-filename">
+          {activeFileInfo
+            ? `${activeFileInfo.name} · ${formatFileSize(activeFileInfo.size)}`
+            : 'Processing uploaded dataset…'}
+        </div>
+
+        <div className="fc-upload-bar-track" aria-label="Upload progress">
+          {isDeterminate ? (
+            <div className="fc-upload-bar-fill" style={{ width: `${Math.min(100, uploadPct)}%` }} />
+          ) : (
+            <div className="fc-upload-bar-indeterminate" />
+          )}
+        </div>
+
+        <div className="fc-upload-steps">
+          {UPLOAD_STEPS.map((stepName, idx) => {
+            const isDone = idx < currentIdx;
+            const isActive = idx === currentIdx;
+            const cls = isDone
+              ? 'fc-upload-step fc-upload-step-done'
+              : isActive
+                ? 'fc-upload-step fc-upload-step-active'
+                : 'fc-upload-step fc-upload-step-pending';
+            return (
+              <span key={stepName} className={cls}>
+                {isDone ? (
+                  <Check size={13} color="#16a34a" />
+                ) : isActive ? (
+                  <span className="fc-upload-spinner" aria-hidden="true" />
+                ) : null}
+                <span>{stepName}</span>
+                {idx < UPLOAD_STEPS.length - 1 ? <span style={{ color: '#cbd5e1' }}>→</span> : null}
+              </span>
+            );
+          })}
+        </div>
+
+        <Button
+          label="Cancel"
+          variant="ghost"
+          size="sm"
+          onClick={handleCancelUpload}
+        />
+      </div>
+    );
   };
 
   const handlePivotDownload = async () => {
@@ -384,7 +611,7 @@ export function ActualsAnalysisPage({
     }
 
     const layout: Partial<Layout> = {
-      title: { text: titleMap[effectiveLevel], font: { size: 15, color: '#0f2a4a' } },
+      title: { text: titleMap[effectiveLevel] },
       xaxis: {
         title: { text: 'Period' },
         tickformat: tickFormatMap[effectiveLevel],
@@ -396,7 +623,6 @@ export function ActualsAnalysisPage({
         title: { text: 'Quantity' },
         gridcolor: '#e2e8f0',
       },
-      legend: { orientation: 'h', y: 1.1, x: 1, xanchor: 'right' },
       hovermode: 'x unified',
     };
 
@@ -415,8 +641,8 @@ export function ActualsAnalysisPage({
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: `Top ${topN} Products by Volume`, font: { size: 14, color: '#0f2a4a' } },
-      margin: { t: 40, r: 20, b: 40, l: 100 },
+      title: { text: `Top ${topN} Products by Volume` },
+      margin: { l: 100 },
       xaxis: { title: { text: 'Quantity' } },
     };
     return { data, layout };
@@ -434,8 +660,8 @@ export function ActualsAnalysisPage({
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: `Top ${topN} Locations by Volume`, font: { size: 14, color: '#0f2a4a' } },
-      margin: { t: 40, r: 20, b: 40, l: 100 },
+      title: { text: `Top ${topN} Locations by Volume` },
+      margin: { l: 100 },
       xaxis: { title: { text: 'Quantity' } },
     };
     return { data, layout };
@@ -454,8 +680,8 @@ export function ActualsAnalysisPage({
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: 'Seasonality Heatmap (Month × Year)', font: { size: 14, color: '#0f2a4a' } },
-      margin: { t: 44, r: 24, b: 40, l: 64 },
+      title: { text: 'Seasonality Heatmap (Month × Year)' },
+      margin: { l: 64 },
       xaxis: { title: { text: 'Month' } },
       yaxis: { title: { text: 'Year' }, type: 'category' },
     };
@@ -514,10 +740,12 @@ export function ActualsAnalysisPage({
         ref={fileInputRef}
         type="file"
         accept=".csv,.xlsx"
+        disabled={isUploaderLocked}
         className="fc-hidden-input"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void handleFileChosen(f);
+          if (!isUploaderLocked) {
+            void handleFilesSelected(e.target.files);
+          }
           e.target.value = '';
         }}
       />
@@ -552,17 +780,19 @@ export function ActualsAnalysisPage({
               <Button
                 label="Continue"
                 variant="primary"
-                isLoading={isUploading}
-                isDisabled={safetyNet.missingFields.some((f) => !safetyOverrides[f.key])}
+                isLoading={isProcessing}
+                isDisabled={isProcessing || safetyNet.missingFields.some((f) => !safetyOverrides[f.key])}
                 onClick={handleSafetyNetContinue}
               />
               <Button
                 label="Cancel"
                 variant="secondary"
+                isDisabled={isProcessing}
                 onClick={() => {
                   setSafetyNet(null);
                   setSafetyOverrides({});
                   setUploadError(null);
+                  setUploadStatus(summary ? 'done' : 'idle');
                 }}
               />
             </HStack>
@@ -584,6 +814,7 @@ export function ActualsAnalysisPage({
               <Selector
                 label="Worksheet"
                 value={selectedSheet}
+                isDisabled={isProcessing}
                 onChange={(v) => setSelectedSheet(v)}
                 options={sheetOptions.map((s) => ({ value: s, label: s }))}
                 width={320}
@@ -591,16 +822,15 @@ export function ActualsAnalysisPage({
               <Button
                 label="Load Worksheet"
                 variant="primary"
-                isLoading={isUploading}
+                isLoading={isProcessing}
+                isDisabled={isProcessing}
                 onClick={handleUploadSelectedSheet}
               />
               <Button
                 label="Cancel"
                 variant="secondary"
-                onClick={() => {
-                  setPendingFile(null);
-                  setSheetOptions([]);
-                }}
+                isDisabled={isProcessing}
+                onClick={clearWorksheetPickerState}
               />
             </HStack>
           </VStack>
@@ -621,44 +851,53 @@ export function ActualsAnalysisPage({
                 </Text>
               </VStack>
 
-              <div
-                className="fc-dropzone"
-                data-drag-active={isDragging}
-                role="button"
-                tabIndex={0}
-                onClick={() => fileInputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
+              {isProcessing ? (
+                renderInlineProgressCard()
+              ) : (
+                <div
+                  className="fc-dropzone"
+                  data-drag-active={isDragging}
+                  data-disabled={isUploaderLocked}
+                  aria-disabled={isUploaderLocked}
+                  role="button"
+                  tabIndex={isUploaderLocked ? -1 : 0}
+                  onClick={() => {
+                    if (!isUploaderLocked) fileInputRef.current?.click();
+                  }}
+                  onKeyDown={(e) => {
+                    if (!isUploaderLocked && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
                     e.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setIsDragging(false);
-                  const f = e.dataTransfer.files?.[0];
-                  if (f) void handleFileChosen(f);
-                }}
-              >
-                <UploadCloud size={32} color="var(--color-accent)" />
-                <Text type="body" weight="semibold">
-                  {isUploading ? 'Processing uploaded dataset…' : 'Drop your file here or click to browse'}
-                </Text>
-                <Text type="supporting" size="sm" color="secondary">
-                  CSV, XLSX · up to 200MB
-                </Text>
-              </div>
+                    if (!isUploaderLocked) setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragging(false);
+                    if (isUploaderLocked) return;
+                    void handleFilesSelected(e.dataTransfer.files);
+                  }}
+                >
+                  <UploadCloud size={32} color="var(--color-accent)" />
+                  <Text type="body" weight="semibold">
+                    Drop one file here or click to browse
+                  </Text>
+                  <Text type="supporting" size="sm" color="secondary">
+                    Single CSV or XLSX file · up to 200MB
+                  </Text>
+                </div>
+              )}
             </VStack>
           </Card>
         </VStack>
       ) : (
         /* STATE 2: DATA LOADED */
         <VStack gap={5}>
+          {isProcessing ? renderInlineProgressCard() : null}
           {/* Compact summary strip */}
           <Card padding={4} elevation="low">
             <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
@@ -679,8 +918,11 @@ export function ActualsAnalysisPage({
                 variant="secondary"
                 size="sm"
                 icon={<UploadCloud size={14} />}
-                isLoading={isUploading}
-                onClick={() => fileInputRef.current?.click()}
+                isLoading={isProcessing}
+                isDisabled={isUploaderLocked}
+                onClick={() => {
+                  if (!isUploaderLocked) fileInputRef.current?.click();
+                }}
               />
             </HStack>
           </Card>

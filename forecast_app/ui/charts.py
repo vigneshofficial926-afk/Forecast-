@@ -22,28 +22,67 @@ PALETTE = [
 ]
 
 
+_MAX_TRACE_POINTS = 5_000
+
+
+def downsample_df(df: pd.DataFrame, max_points: int = _MAX_TRACE_POINTS) -> pd.DataFrame:
+    """Uniformly cap trace rows to keep browser Plotly rendering smooth on large series."""
+    if df is None or len(df) <= max_points:
+        return df
+    import numpy as np
+
+    idx = np.linspace(0, len(df) - 1, num=max_points, dtype=int)
+    return df.iloc[np.unique(idx)]
+
+
+def _ensure_dt(series: pd.Series) -> pd.Series:
+    return series if pd.api.types.is_datetime64_any_dtype(series) else pd.to_datetime(series)
+
+
 def _apply_clean_layout(fig: go.Figure, title: str, yaxis_title: str = "Quantity") -> go.Figure:
     fig.update_layout(
-        title=dict(text=title, font=dict(color=NAVY_PRIMARY, size=15)),
+        title=dict(
+            text=title,
+            font=dict(color=NAVY_PRIMARY, size=17),
+            x=0.0,
+            xanchor="left",
+            xref="paper",
+            y=0.985,
+            yanchor="top",
+            yref="container",
+        ),
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
-        font=dict(color="#1E293B", size=12),
+        font=dict(color="#1E293B", size=13),
         xaxis=dict(
-            title="Period",
+            title=dict(text="Period", font=dict(size=13)),
+            tickfont=dict(size=12),
+            automargin=True,
             gridcolor="#E2E8F0",
             linecolor="#CBD5E1",
             showgrid=True,
         ),
         yaxis=dict(
-            title=yaxis_title,
+            title=dict(text=yaxis_title, font=dict(size=13)),
+            tickfont=dict(size=12),
+            automargin=True,
             gridcolor="#E2E8F0",
             linecolor="#CBD5E1",
             showgrid=True,
             zeroline=True,
             zerolinecolor="#CBD5E1",
         ),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1.0),
-        margin=dict(l=40, r=20, t=55, b=40),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.03,
+            xanchor="left",
+            x=0.0,
+            font=dict(size=12),
+            tracegroupgap=6,
+            bgcolor="rgba(255,255,255,0)",
+        ),
+        margin=dict(l=56, r=24, t=104, b=48),
         hovermode="x unified",
     )
     return fig
@@ -55,7 +94,7 @@ def plot_historical_trend(historical_df: pd.DataFrame, title: str = "Historical 
     if historical_df is None or historical_df.empty:
         return _apply_clean_layout(fig, title)
 
-    agg = (
+    agg = downsample_df(
         historical_df.groupby("Period", as_index=False)["Actual Quantity"]
         .sum()
         .sort_values("Period")
@@ -86,11 +125,11 @@ def plot_actual_vs_forecast(
         return _apply_clean_layout(fig, title)
 
     df = series_df.copy()
-    df["Period_dt"] = pd.to_datetime(df["Period"])
+    df["Period_dt"] = _ensure_dt(df["Period"])
     df = df.sort_values("Period_dt")
 
-    hist = df[df["Record Type"] == "Historical"]
-    fc = df[df["Record Type"] == "Forecast"]
+    hist = downsample_df(df[df["Record Type"] == "Historical"])
+    fc = downsample_df(df[df["Record Type"] == "Forecast"])
 
     if not hist.empty:
         fig.add_trace(
@@ -157,10 +196,10 @@ def plot_dashboard_actual_vs_forecast(selected_forecasts_df: pd.DataFrame) -> go
         return _apply_clean_layout(fig, "Total Actual vs Total Forecast")
 
     df = selected_forecasts_df.copy()
-    df["Period_dt"] = pd.to_datetime(df["Period"])
+    df["Period_dt"] = _ensure_dt(df["Period"])
 
-    hist = df[df["Record Type"] == "Historical"].groupby("Period_dt", as_index=False)["Actual"].sum()
-    fc = df[df["Record Type"] == "Forecast"].groupby("Period_dt", as_index=False)["Forecast"].sum()
+    hist = downsample_df(df[df["Record Type"] == "Historical"].groupby("Period_dt", as_index=False)["Actual"].sum())
+    fc = downsample_df(df[df["Record Type"] == "Forecast"].groupby("Period_dt", as_index=False)["Forecast"].sum())
 
     if not hist.empty:
         fig.add_trace(
@@ -200,7 +239,7 @@ def plot_algorithm_forecast_comparison(
 
     if historical_df is not None and not historical_df.empty:
         h_df = historical_df if not series_key else historical_df[historical_df["Series Key"] == series_key]
-        h_agg = h_df.groupby("Period", as_index=False)["Actual Quantity"].sum().sort_values("Period")
+        h_agg = downsample_df(h_df.groupby("Period", as_index=False)["Actual Quantity"].sum().sort_values("Period"))
         fig.add_trace(
             go.Scatter(
                 x=h_agg["Period"],
@@ -350,7 +389,7 @@ def plot_historical_vs_best_fit(
         return _apply_clean_layout(fig, title)
 
     df = selected_forecasts_df.copy()
-    df["Period_dt"] = pd.to_datetime(df["Period"])
+    df["Period_dt"] = _ensure_dt(df["Period"])
 
     hist = df[df["Record Type"] == "Historical"].groupby("Period_dt", as_index=False)["Actual"].sum().sort_values("Period_dt")
     fc = df[df["Record Type"] == "Forecast"].copy()

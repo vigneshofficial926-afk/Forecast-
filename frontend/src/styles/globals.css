@@ -17,17 +17,150 @@
     min-height: 200px;
     padding: var(--spacing-6);
     border: 2px dashed var(--color-border-emphasized);
-    border-radius: var(--radius-container);
+    border-radius: 12px;
     background-color: var(--color-background-surface);
     cursor: pointer;
     text-align: center;
-    transition: border-color 150ms ease, background-color 150ms ease;
+    transition: border-color 150ms ease, background-color 150ms ease, opacity 150ms ease;
   }
 
   .fc-dropzone:hover,
   .fc-dropzone[data-drag-active='true'] {
     border-color: var(--color-accent);
     background-color: var(--color-background-muted);
+  }
+
+  .fc-dropzone[data-disabled='true'] {
+    pointer-events: none;
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .fc-upload-progress-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    min-height: 200px;
+    padding: var(--spacing-6);
+    border: 2px dashed var(--color-border-emphasized);
+    border-radius: 12px;
+    background-color: var(--color-background-surface);
+    text-align: center;
+    box-sizing: border-box;
+  }
+
+  .fc-upload-filename {
+    font-size: 14px;
+    font-weight: 600;
+    color: #0f2a4a;
+  }
+
+  .fc-upload-bar-track {
+    position: relative;
+    width: 100%;
+    max-width: 460px;
+    height: 6px;
+    border-radius: 9999px;
+    background-color: #e2e8f0;
+    overflow: hidden;
+  }
+
+  @keyframes fc-shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  @keyframes fc-indeterminate {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(300%);
+    }
+  }
+
+  @keyframes fc-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .fc-upload-bar-fill {
+    height: 100%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #14b8a6 0%, #5eead4 50%, #14b8a6 100%);
+    background-size: 200% 100%;
+    animation: fc-shimmer 1.5s linear infinite;
+    transition: width 240ms ease;
+  }
+
+  .fc-upload-bar-indeterminate {
+    width: 35%;
+    height: 100%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #0d9488 0%, #14b8a6 50%, #5eead4 100%);
+    animation: fc-indeterminate 1.4s ease-in-out infinite;
+  }
+
+  .fc-upload-steps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 12px;
+    font-size: 13px;
+  }
+
+  .fc-upload-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+  }
+
+  .fc-upload-step-done {
+    color: #16a34a;
+    font-weight: 500;
+  }
+
+  .fc-upload-step-active {
+    color: #0f2a4a;
+    font-weight: 600;
+  }
+
+  .fc-upload-step-pending {
+    color: #94a3b8;
+  }
+
+  .fc-upload-spinner {
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    border: 2px solid #cbd5e1;
+    border-top-color: #14b8a6;
+    animation: fc-spin 0.75s linear infinite;
+    flex-shrink: 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fc-upload-bar-fill {
+      animation: none;
+      background: #14b8a6;
+    }
+    .fc-upload-bar-indeterminate {
+      animation: none;
+      width: 100%;
+      background: #14b8a6;
+    }
+    .fc-upload-spinner {
+      animation: none;
+    }
   }
 
   .fc-hidden-input {

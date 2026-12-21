@@ -147,11 +147,9 @@ export function ForecastResultsPage({
     const layout: Partial<Layout> = {
       title: {
         text: `Historical Actual vs Forecast · ${selectedSeries}`,
-        font: { size: 15, color: '#0f2a4a' },
       },
       xaxis: { title: { text: 'Period' } },
       yaxis: { title: { text: 'Quantity' } },
-      legend: { orientation: 'h', y: 1.12, x: 1, xanchor: 'right' },
       hovermode: 'x unified',
     };
 
@@ -192,12 +190,10 @@ export function ForecastResultsPage({
     const layout: Partial<Layout> = {
       title: {
         text: `Future Forecast Comparison Across Models · ${selectedSeries}`,
-        font: { size: 14, color: '#0f2a4a' },
       },
       xaxis: { title: { text: 'Future Period' } },
       yaxis: { title: { text: 'Forecast Quantity' } },
-      legend: { orientation: 'h', y: -0.25 },
-      margin: { t: 44, r: 20, b: 84, l: 56 },
+      margin: { t: 132 },
     };
     return { traces, layout };
   }, [forecastResult, selectedSeries]);
@@ -219,10 +215,10 @@ export function ForecastResultsPage({
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: 'Model Backtesting WAPE % (Lower is Better)', font: { size: 14, color: '#0f2a4a' } },
+      title: { text: 'Model Backtesting WAPE % (Lower is Better)' },
       xaxis: { tickangle: -20 },
       yaxis: { title: { text: 'WAPE %' } },
-      margin: { t: 44, r: 20, b: 78, l: 56 },
+      margin: { b: 78 },
     };
     return { traces, layout };
   }, [seriesComparisonRows, forecastResult, selectedSeries]);
@@ -244,10 +240,10 @@ export function ForecastResultsPage({
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: 'Best Fit Model Distribution Across Series', font: { size: 14, color: '#0f2a4a' } },
+      title: { text: 'Best Fit Model Distribution Across Series' },
       yaxis: { title: { text: 'Number of Series' }, dtick: 1 },
       xaxis: { tickangle: -15 },
-      margin: { t: 44, r: 20, b: 68, l: 56 },
+      margin: { b: 68 },
     };
     return { traces, layout };
   }, [forecastResult]);

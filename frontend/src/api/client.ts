@@ -65,12 +65,29 @@ export async function fetchHealth(): Promise<HealthResponse> {
   return handleResponse<HealthResponse>(res);
 }
 
-export async function inspectExcelSheets(file: File): Promise<string[]> {
+export interface UploadProgressState {
+  step: string;
+  progress: number;
+  status: string;
+}
+
+export async function inspectExcelSheets(
+  file: File,
+  signal?: AbortSignal,
+): Promise<string[]> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch('/api/actuals/sheets', { method: 'POST', body: form });
+  const res = await fetch('/api/actuals/sheets', { method: 'POST', body: form, signal });
   const data = await handleResponse<{ sheets: string[] }>(res);
   return data.sheets;
+}
+
+export async function fetchUploadProgress(
+  uploadId: string,
+  signal?: AbortSignal,
+): Promise<UploadProgressState> {
+  const res = await fetch(`/api/upload/progress/${encodeURIComponent(uploadId)}`, { signal });
+  return handleResponse<UploadProgressState>(res);
 }
 
 export async function uploadActualsFile(
@@ -78,15 +95,18 @@ export async function uploadActualsFile(
   sheetName?: string | null,
   sessionId?: string | null,
   manualOverrides?: Record<string, string>,
+  uploadId?: string | null,
+  signal?: AbortSignal,
 ): Promise<SessionSummary> {
   const form = new FormData();
   form.append('file', file);
   if (sheetName) form.append('sheet_name', sheetName);
   if (sessionId) form.append('session_id', sessionId);
+  if (uploadId) form.append('upload_id', uploadId);
   if (manualOverrides && Object.keys(manualOverrides).length > 0) {
     form.append('manual_overrides', JSON.stringify(manualOverrides));
   }
-  const res = await fetch('/api/upload', { method: 'POST', body: form });
+  const res = await fetch('/api/upload', { method: 'POST', body: form, signal });
   return handleResponse<SessionSummary>(res);
 }
 

@@ -18,6 +18,7 @@ from forecast_app.ui.charts import (
     plot_future_forecast_trend,
     plot_historical_vs_best_fit,
 )
+from forecast_app.ui.infinite_table import render_infinite_table
 from forecast_app.ui.styles import render_kpi_card, render_page_header, render_section_title
 
 
@@ -117,6 +118,25 @@ def _build_series_view_df(
     return pd.DataFrame(rows)
 
 
+def _render_paginated_df(
+    df: pd.DataFrame,
+    key_prefix: str,
+    page_size: int = 500,
+    styled: bool = False,
+) -> None:
+    """Render DataFrame via infinite-scroll component (>1,000 rows) or standard dataframe."""
+    if df is None or df.empty:
+        st.info("No records available.")
+        return
+    render_infinite_table(
+        df,
+        key=key_prefix,
+        page_size=max(page_size, 500) if len(df) > 1000 else page_size,
+        export_df_fn=(lambda: df.to_csv(index=False).encode("utf-8")) if len(df) > 200 else None,
+        small_styler_fn=_style_comparison_table if styled else None,
+    )
+
+
 def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
     """Render Stage 4: Automatic Best Fit Forecast Results Dashboard, Charts, Comparison Grid & Override Audit."""
     render_page_header(
@@ -137,9 +157,29 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
             st.rerun()
         return
 
+    _render_results_fragment(hist_df=hist_df, raw_df=raw_df, db=db)
+
+    st.divider()
+    nav1, _ = st.columns([1.6, 4.2])
+    with nav1:
+        if st.button("← Back to Forecast Configuration", width="stretch"):
+            st.session_state["active_page"] = "Forecast Configuration"
+            st.rerun()
+
+
+@st.fragment
+def _render_results_fragment(
+    hist_df: pd.DataFrame,
+    raw_df: Optional[pd.DataFrame],
+    db: Optional[ForecastDatabase],
+) -> None:
+    run_output: Optional[ForecastRunOutput] = st.session_state.get("run_output")
+    if run_output is None:
+        return
+
     # Product-wise & Location-wise filters + Excel Download button
-    all_prods = sorted(hist_df["Product ID"].unique().tolist())
-    all_locs = sorted(hist_df["Location ID"].unique().tolist())
+    all_prods = sorted(hist_df["Product ID"].astype(str).unique().tolist())
+    all_locs = sorted(hist_df["Location ID"].astype(str).unique().tolist())
 
     f1, f2, f3 = st.columns([2, 2, 1.5])
     with f1:
@@ -150,44 +190,67 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
         st.write("")
         st.write("")
         if raw_df is not None:
-            excel_bytes = generate_excel_report(
-                uploaded_actuals_df=raw_df,
-                historical_data_df=hist_df,
-                run_output=run_output,
-            )
-            st.download_button(
-                label="Download Excel Report (.xlsx)",
-                data=excel_bytes,
-                file_name=f"demand_forecast_report_{run_output.run_id}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                type="primary",
-                width="stretch",
-            )
+            excel_cache = st.session_state.setdefault("_excel_cache", {})
+            if run_output.run_id not in excel_cache:
+                if st.button("Prepare Excel Report (.xlsx)", type="primary", width="stretch", key="btn_prep_excel"):
+                    excel_cache[run_output.run_id] = generate_excel_report(
+                        uploaded_actuals_df=raw_df,
+                        historical_data_df=hist_df,
+                        run_output=run_output,
+                    )
+            if run_output.run_id in excel_cache:
+                st.download_button(
+                    label="Download Excel Report (.xlsx)",
+                    data=excel_cache[run_output.run_id],
+                    file_name=f"demand_forecast_report_{run_output.run_id}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    width="stretch",
+                )
 
-    filtered_hist = hist_df[
-        hist_df["Product ID"].isin(sel_prods or all_prods)
-        & hist_df["Location ID"].isin(sel_locs or all_locs)
-    ]
-    filtered_sel_fc = run_output.selected_forecasts_df[
-        run_output.selected_forecasts_df["Product ID"].isin(sel_prods or all_prods)
-        & run_output.selected_forecasts_df["Location ID"].isin(sel_locs or all_locs)
-    ]
-    filtered_all_fc = (
-        run_output.all_forecasts_df[
-            run_output.all_forecasts_df["Product ID"].isin(sel_prods or all_prods)
-            & run_output.all_forecasts_df["Location ID"].isin(sel_locs or all_locs)
-        ]
-        if not run_output.all_forecasts_df.empty
-        else run_output.all_forecasts_df
+    all_prods_selected = (not sel_prods) or len(sel_prods) == len(all_prods)
+    all_locs_selected = (not sel_locs) or len(sel_locs) == len(all_locs)
+    fc_filter_key = (
+        run_output.run_id,
+        run_output.workbench_df["Selected Model"].astype(str).str.cat(sep="|") if not run_output.workbench_df.empty else "",
+        None if all_prods_selected else tuple(sorted(sel_prods)),
+        None if all_locs_selected else tuple(sorted(sel_locs)),
     )
-    filtered_comp = run_output.comparison_df[
-        run_output.comparison_df["Product ID"].isin(sel_prods or all_prods)
-        & run_output.comparison_df["Location ID"].isin(sel_locs or all_locs)
-    ]
-    filtered_wb = run_output.workbench_df[
-        run_output.workbench_df["Product ID"].isin(sel_prods or all_prods)
-        & run_output.workbench_df["Location ID"].isin(sel_locs or all_locs)
-    ]
+    fc_cache = st.session_state.setdefault("_fc_results_filter_cache", {})
+    if fc_cache.get("key") == fc_filter_key:
+        filtered_hist, filtered_sel_fc, filtered_all_fc, filtered_comp, filtered_wb = fc_cache["val"]
+    elif all_prods_selected and all_locs_selected:
+        filtered_hist = hist_df
+        filtered_sel_fc = run_output.selected_forecasts_df
+        filtered_all_fc = run_output.all_forecasts_df
+        filtered_comp = run_output.comparison_df
+        filtered_wb = run_output.workbench_df
+        fc_cache.update({"key": fc_filter_key, "val": (filtered_hist, filtered_sel_fc, filtered_all_fc, filtered_comp, filtered_wb)})
+    else:
+        p_set = sel_prods or all_prods
+        l_set = sel_locs or all_locs
+        filtered_hist = hist_df[hist_df["Product ID"].isin(p_set) & hist_df["Location ID"].isin(l_set)]
+        filtered_sel_fc = run_output.selected_forecasts_df[
+            run_output.selected_forecasts_df["Product ID"].isin(p_set)
+            & run_output.selected_forecasts_df["Location ID"].isin(l_set)
+        ]
+        filtered_all_fc = (
+            run_output.all_forecasts_df[
+                run_output.all_forecasts_df["Product ID"].isin(p_set)
+                & run_output.all_forecasts_df["Location ID"].isin(l_set)
+            ]
+            if not run_output.all_forecasts_df.empty
+            else run_output.all_forecasts_df
+        )
+        filtered_comp = run_output.comparison_df[
+            run_output.comparison_df["Product ID"].isin(p_set)
+            & run_output.comparison_df["Location ID"].isin(l_set)
+        ]
+        filtered_wb = run_output.workbench_df[
+            run_output.workbench_df["Product ID"].isin(p_set)
+            & run_output.workbench_df["Location ID"].isin(l_set)
+        ]
+        fc_cache.update({"key": fc_filter_key, "val": (filtered_hist, filtered_sel_fc, filtered_all_fc, filtered_comp, filtered_wb)})
 
     if filtered_wb.empty:
         st.warning("No forecast series match the selected Product / Location filters.")
@@ -335,7 +398,7 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
             "Upper Bound",
         ]:
             tbl[num_col] = tbl[num_col].apply(lambda v: f"{v:,.2f}" if pd.notna(v) else "-")
-        st.dataframe(tbl, width="stretch", hide_index=True)
+        render_infinite_table(tbl, key="fr_series_tbl")
 
     else:
         render_section_title("Model Comparison Table (All Product + Location Series)")
@@ -360,7 +423,7 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
                 ["Product ID", "Location ID", "Model Rank"],
                 na_position="last",
             ).reset_index(drop=True)
-        st.dataframe(_style_comparison_table(comp_display), width="stretch", hide_index=True)
+        _render_paginated_df(comp_display, key_prefix="fr_comp", page_size=200, styled=True)
 
         render_section_title("Forecast Workbench (Historical Actual, Best Fit & Manual Override)")
         wb_cols = [
@@ -380,7 +443,7 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
             "Eligibility Status",
         ]
         avail_wb = [c for c in wb_cols if c in filtered_wb.columns]
-        st.dataframe(filtered_wb[avail_wb], width="stretch", hide_index=True)
+        _render_paginated_df(filtered_wb[avail_wb], key_prefix="fr_wb", page_size=200, styled=False)
 
         render_section_title("Period-by-Period Forecast Grid")
         fc_grid = filtered_sel_fc[
@@ -398,7 +461,7 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
                 "Model Name",
             ]
         ].copy()
-        st.dataframe(fc_grid, width="stretch", hide_index=True)
+        _render_paginated_df(fc_grid, key_prefix="fr_grid", page_size=200, styled=False)
 
     # Manual Model Override + Audit Trail (available in all views!)
     render_section_title("Manual Model Override & Audit History")
@@ -472,11 +535,4 @@ def render_forecast_results(db: Optional[ForecastDatabase] = None) -> None:
             audit_df = db.list_override_audit(run_id=run_output.run_id)
             if not audit_df.empty:
                 st.markdown("**Manual Override Audit History (This Snapshot)**")
-                st.dataframe(audit_df, width="stretch", hide_index=True)
-
-    st.divider()
-    nav1, _ = st.columns([1.6, 4.2])
-    with nav1:
-        if st.button("← Back to Forecast Configuration", width="stretch"):
-            st.session_state["active_page"] = "Forecast Configuration"
-            st.rerun()
+                render_infinite_table(audit_df, key="fr_audit")

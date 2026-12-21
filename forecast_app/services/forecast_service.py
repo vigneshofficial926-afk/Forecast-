@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
 
 from forecast_app.config import MODEL_NAMES, ModelParameters
 from forecast_app.data.aggregator import extract_series_list
-from forecast_app.evaluation.backtester import BacktestConfig, BacktestSummary, run_series_backtest
-from forecast_app.forecasting.base import ForecastResult
-from forecast_app.forecasting.registry import get_all_forecasters
-
-INELIGIBLE_LABEL = "No Eligible Best Fit"
+from forecast_app.evaluation.backtester import BacktestConfig
+from forecast_app.services.parallel import (
+    INELIGIBLE_LABEL,
+    _choose_ranked_best_model,
+    _compute_selection_status,
+    _process_one_series,
+    execute_series_tasks,
+)
+from forecast_app.utils.timing import timed
 
 
 @dataclass
@@ -86,49 +89,59 @@ def _build_workbench_df(
     series_selected_models: Dict[str, str],
     series_eligibility_status: Dict[str, str],
 ) -> pd.DataFrame:
-    """Build the interactive Forecast Workbench summary grid per Product + Location."""
-    rows: List[Dict[str, Any]] = []
+    """Build the interactive Forecast Workbench summary grid in O(N) time."""
     if aggregated_df.empty:
         return pd.DataFrame()
 
-    for (prod_id, loc_id), grp in aggregated_df.groupby(["Product ID", "Location ID"], sort=True):
-        s_key = f"{prod_id} | {loc_id}"
-        hist_total = float(grp["Actual Quantity"].sum())
-        fc_sub = (
-            all_forecasts_df[all_forecasts_df["Series Key"] == s_key]
-            if not all_forecasts_df.empty
-            else pd.DataFrame()
-        )
+    hist_totals = aggregated_df.groupby(["Product ID", "Location ID"], sort=True, observed=True)[
+        "Actual Quantity"
+    ].sum()
 
-        def _sum_model(m_name: str) -> Optional[float]:
-            if fc_sub.empty:
-                return None
-            m_rows = fc_sub[(fc_sub["Model Name"] == m_name) & (fc_sub["Record Type"] == "Forecast")]
-            if m_rows.empty:
-                return None
-            return round(float(m_rows["Forecast"].sum()), 2)
+    sum_lookup: Dict[tuple[str, str], float] = {}
+    if all_forecasts_df is not None and not all_forecasts_df.empty:
+        fc_only = all_forecasts_df[all_forecasts_df["Record Type"] == "Forecast"]
+        if not fc_only.empty:
+            fc_sums = fc_only.groupby(["Series Key", "Model Name"], sort=False)["Forecast"].sum()
+            sum_lookup = {
+                (str(sk), str(mn)): round(float(val), 2)
+                for (sk, mn), val in fc_sums.items()
+                if pd.notna(val)
+            }
 
+    rows: List[Dict[str, Any]] = []
+    for (prod_id, loc_id), hist_val in hist_totals.items():
+        prod_str = str(prod_id)
+        loc_str = str(loc_id)
+        s_key = f"{prod_str} | {loc_str}"
         best_model = series_best_models.get(s_key, INELIGIBLE_LABEL)
         sel_model = series_selected_models.get(s_key, best_model)
-        best_fc = _sum_model(best_model) if best_model not in ("N/A", INELIGIBLE_LABEL) else None
-        sel_fc = _sum_model(sel_model) if sel_model not in ("N/A", INELIGIBLE_LABEL) else None
+        best_fc = (
+            sum_lookup.get((s_key, best_model))
+            if best_model not in ("N/A", INELIGIBLE_LABEL)
+            else None
+        )
+        sel_fc = (
+            sum_lookup.get((s_key, sel_model))
+            if sel_model not in ("N/A", INELIGIBLE_LABEL)
+            else None
+        )
         is_overridden = sel_model not in ("N/A", INELIGIBLE_LABEL) and sel_model != best_model
 
         rows.append(
             {
                 "Series Key": s_key,
-                "Product ID": prod_id,
-                "Location ID": loc_id,
-                "Historical Actual": round(hist_total, 2),
-                "Naive Forecast": _sum_model("Naive Forecast"),
-                "Seasonal Naive Forecast": _sum_model("Seasonal Naive Forecast"),
-                "Moving Average Forecast": _sum_model("Simple Moving Average"),
-                "Weighted Moving Average Forecast": _sum_model("Weighted Moving Average"),
-                "Exponential Smoothing Forecast": _sum_model("Simple Exponential Smoothing"),
-                "Holt Forecast": _sum_model("Holt's Linear Trend"),
-                "Holt-Winters Forecast": _sum_model("Holt-Winters Exponential Smoothing"),
-                "Linear Regression Forecast": _sum_model("Linear Regression"),
-                "Croston Forecast": _sum_model("Croston's Method"),
+                "Product ID": prod_str,
+                "Location ID": loc_str,
+                "Historical Actual": round(float(hist_val), 2),
+                "Naive Forecast": sum_lookup.get((s_key, "Naive Forecast")),
+                "Seasonal Naive Forecast": sum_lookup.get((s_key, "Seasonal Naive Forecast")),
+                "Moving Average Forecast": sum_lookup.get((s_key, "Simple Moving Average")),
+                "Weighted Moving Average Forecast": sum_lookup.get((s_key, "Weighted Moving Average")),
+                "Exponential Smoothing Forecast": sum_lookup.get((s_key, "Simple Exponential Smoothing")),
+                "Holt Forecast": sum_lookup.get((s_key, "Holt's Linear Trend")),
+                "Holt-Winters Forecast": sum_lookup.get((s_key, "Holt-Winters Exponential Smoothing")),
+                "Linear Regression Forecast": sum_lookup.get((s_key, "Linear Regression")),
+                "Croston Forecast": sum_lookup.get((s_key, "Croston's Method")),
                 "Best Fit Forecast": best_fc,
                 "Manually Adjusted Forecast": sel_fc if is_overridden else None,
                 "Selected Forecast": sel_fc,
@@ -147,27 +160,48 @@ def _assemble_selected_forecasts_df(
     series_best_models: Dict[str, str],
     series_selected_models: Dict[str, str],
 ) -> pd.DataFrame:
-    """Combine historical actuals, Best Fit Forecast, and Manually Adjusted Forecast per series."""
-    records: List[Dict[str, Any]] = []
+    """Combine historical actuals, Best Fit Forecast, and Manually Adjusted Forecast in O(N) time."""
     if aggregated_df.empty:
         return pd.DataFrame()
 
-    for (prod_id, loc_id), grp in aggregated_df.groupby(["Product ID", "Location ID"], sort=True):
+    # Pre-index forecast rows once by (Series Key, Model Name) sorted by Period
+    fc_lookup: Dict[tuple[str, str], List[Dict[str, Any]]] = {}
+    if all_forecasts_df is not None and not all_forecasts_df.empty:
+        fc_only = all_forecasts_df[all_forecasts_df["Record Type"] == "Forecast"]
+        if not fc_only.empty:
+            fc_sorted = fc_only[
+                ["Series Key", "Model Name", "Period", "Forecast", "Lower Bound", "Upper Bound"]
+            ].sort_values(["Series Key", "Model Name", "Period"], kind="mergesort")
+            for rec in fc_sorted.to_dict("records"):
+                key = (str(rec["Series Key"]), str(rec["Model Name"]))
+                fc_lookup.setdefault(key, []).append(rec)
+
+    sorted_hist = aggregated_df.sort_values(["Product ID", "Location ID", "Period"], kind="mergesort")
+    period_strs = pd.to_datetime(sorted_hist["Period"]).dt.strftime("%Y-%m-%d").tolist()
+    actual_vals = [round(float(v), 2) for v in sorted_hist["Actual Quantity"].tolist()]
+    prod_vals = [str(v) for v in sorted_hist["Product ID"].tolist()]
+    loc_vals = [str(v) for v in sorted_hist["Location ID"].tolist()]
+
+    records: List[Dict[str, Any]] = []
+    n_rows = len(sorted_hist)
+    i = 0
+    while i < n_rows:
+        prod_id = prod_vals[i]
+        loc_id = loc_vals[i]
         s_key = f"{prod_id} | {loc_id}"
         best_model = series_best_models.get(s_key, INELIGIBLE_LABEL)
         sel_model = series_selected_models.get(s_key, best_model)
         is_overridden = sel_model not in ("N/A", INELIGIBLE_LABEL) and sel_model != best_model
-        grp_sorted = grp.sort_values("Period")
 
-        for _, r in grp_sorted.iterrows():
+        while i < n_rows and prod_vals[i] == prod_id and loc_vals[i] == loc_id:
             records.append(
                 {
                     "Series Key": s_key,
                     "Product ID": prod_id,
                     "Location ID": loc_id,
-                    "Period": pd.Timestamp(r["Period"]).strftime("%Y-%m-%d"),
+                    "Period": period_strs[i],
                     "Record Type": "Historical",
-                    "Actual": round(float(r["Actual Quantity"]), 2),
+                    "Actual": actual_vals[i],
                     "Forecast": None,
                     "Best Fit Forecast": None,
                     "Manually Adjusted Forecast": None,
@@ -178,31 +212,22 @@ def _assemble_selected_forecasts_df(
                     "Forecast Source": "Historical Actual",
                 }
             )
+            i += 1
 
-        if sel_model not in ("N/A", INELIGIBLE_LABEL) and not all_forecasts_df.empty:
-            fc_rows = all_forecasts_df[
-                (all_forecasts_df["Series Key"] == s_key)
-                & (all_forecasts_df["Model Name"] == sel_model)
-                & (all_forecasts_df["Record Type"] == "Forecast")
-            ].sort_values("Period")
-
+        if sel_model not in ("N/A", INELIGIBLE_LABEL) and fc_lookup:
+            fc_rows = fc_lookup.get((s_key, sel_model), [])
             best_map: Dict[str, float] = {}
             if best_model not in ("N/A", INELIGIBLE_LABEL):
-                best_rows = all_forecasts_df[
-                    (all_forecasts_df["Series Key"] == s_key)
-                    & (all_forecasts_df["Model Name"] == best_model)
-                    & (all_forecasts_df["Record Type"] == "Forecast")
-                ]
-                best_map = {
-                    str(br["Period"]): round(float(br["Forecast"]), 2)
-                    for _, br in best_rows.iterrows()
-                    if pd.notna(br["Forecast"])
-                }
+                for br in fc_lookup.get((s_key, best_model), []):
+                    if pd.notna(br["Forecast"]):
+                        best_map[str(br["Period"])] = round(float(br["Forecast"]), 2)
 
-            for _, r in fc_rows.iterrows():
+            for r in fc_rows:
                 p_str = str(r["Period"])
                 fc_val = round(float(r["Forecast"]), 2) if pd.notna(r["Forecast"]) else None
                 best_val = best_map.get(p_str, fc_val if not is_overridden else None)
+                lb_raw = r["Lower Bound"]
+                ub_raw = r["Upper Bound"]
                 records.append(
                     {
                         "Series Key": s_key,
@@ -214,8 +239,8 @@ def _assemble_selected_forecasts_df(
                         "Forecast": fc_val,
                         "Best Fit Forecast": best_val,
                         "Manually Adjusted Forecast": fc_val if is_overridden else None,
-                        "Lower Bound": round(float(r["Lower Bound"]), 2) if pd.notna(r["Lower Bound"]) else None,
-                        "Upper Bound": round(float(r["Upper Bound"]), 2) if pd.notna(r["Upper Bound"]) else None,
+                        "Lower Bound": round(float(lb_raw), 2) if pd.notna(lb_raw) else None,
+                        "Upper Bound": round(float(ub_raw), 2) if pd.notna(ub_raw) else None,
                         "Model Name": sel_model,
                         "Best Fit Model": best_model,
                         "Forecast Source": "Manually Adjusted Forecast" if is_overridden else "Best Fit Forecast",
@@ -234,6 +259,8 @@ def run_forecast_pipeline(
     params: ModelParameters,
     backtest_config: BacktestConfig,
     manual_model_overrides: Optional[Dict[str, str]] = None,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
+    max_workers: Optional[int] = None,
 ) -> ForecastRunOutput:
     """
     Execute chronological backtesting and automatic Best Fit selection
@@ -242,132 +269,82 @@ def run_forecast_pipeline(
     run_id = f"run-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     created_at = datetime.now(timezone.utc).isoformat()
 
-    models_to_run = list(MODEL_NAMES) if auto_compare else (selected_models or list(MODEL_NAMES))
-    forecasters = get_all_forecasters(models_to_run)
-
+    models_to_run = tuple(MODEL_NAMES) if auto_compare else tuple(selected_models or MODEL_NAMES)
     series_list = extract_series_list(aggregated_df)
-    comparison_frames: List[pd.DataFrame] = []
-    backtest_pred_frames: List[pd.DataFrame] = []
-    all_forecast_records: List[Dict[str, Any]] = []
-    series_best_models: Dict[str, str] = {}
-    series_selected_models: Dict[str, str] = {}
-    series_best_parameters: Dict[str, Dict[str, Any]] = {}
-    series_eligibility_status: Dict[str, str] = {}
-    series_messages: Dict[str, str] = {}
     manual_overrides = manual_model_overrides or {}
 
-    for s_key, prod_id, loc_id, ts in series_list:
-        bt_summary: BacktestSummary = run_series_backtest(
-            series=ts,
-            forecasters=forecasters,
-            horizon=horizon,
-            frequency=frequency,
-            params=params,
-            config=backtest_config,
-            series_key=s_key,
-            product_id=prod_id,
-            location_id=loc_id,
+    tasks = [
+        {
+            "idx": idx,
+            "series_key": s_key,
+            "product_id": prod_id,
+            "location_id": loc_id,
+            "periods": ts.index.to_numpy(),
+            "values": ts.to_numpy(dtype=float),
+            "frequency": frequency,
+            "horizon": int(horizon),
+            "models_to_run": models_to_run,
+            "params": params,
+            "backtest_config": backtest_config,
+            "override": manual_overrides.get(s_key),
+        }
+        for idx, (s_key, prod_id, loc_id, ts) in enumerate(series_list)
+    ]
+
+    with timed("run_forecast_pipeline"):
+        with timed("forecast_backtest_and_fit"):
+            results = execute_series_tasks(
+                tasks=tasks,
+                max_workers=max_workers,
+                progress_callback=progress_callback,
+            )
+
+        comparison_frames: List[pd.DataFrame] = []
+        backtest_pred_frames: List[pd.DataFrame] = []
+        all_forecast_records: List[Dict[str, Any]] = []
+        series_best_models: Dict[str, str] = {}
+        series_selected_models: Dict[str, str] = {}
+        series_best_parameters: Dict[str, Dict[str, Any]] = {}
+        series_eligibility_status: Dict[str, str] = {}
+        series_messages: Dict[str, str] = {}
+
+        for res in results:
+            s_key = res["series_key"]
+            series_best_models[s_key] = res["best_model"]
+            series_selected_models[s_key] = res["selected_model"]
+            series_eligibility_status[s_key] = res["eligibility_status"]
+            if res["best_parameters"] is not None:
+                series_best_parameters[s_key] = res["best_parameters"]
+            if res["message"]:
+                series_messages[s_key] = res["message"]
+            comp_df = res["comparison_df"]
+            if comp_df is not None and not comp_df.empty:
+                comparison_frames.append(comp_df)
+            bt_pred = res["backtest_predictions_df"]
+            if bt_pred is not None and not bt_pred.empty:
+                backtest_pred_frames.append(bt_pred)
+            if res["forecast_records"]:
+                all_forecast_records.extend(res["forecast_records"])
+
+        comparison_df = pd.concat(comparison_frames, ignore_index=True) if comparison_frames else pd.DataFrame()
+        all_forecasts_df = pd.DataFrame(all_forecast_records)
+        backtest_predictions_df = (
+            pd.concat(backtest_pred_frames, ignore_index=True) if backtest_pred_frames else pd.DataFrame()
         )
-
-        # Fit candidate models on full historical series for future horizon
-        full_results: Dict[str, ForecastResult] = {}
-        for forecaster in forecasters:
-            res = forecaster.safe_fit_predict(
-                series=ts,
-                horizon=horizon,
-                frequency=frequency,
-                params=params,
+        with timed("forecast_postprocess_workbench"):
+            selected_forecasts_df = _assemble_selected_forecasts_df(
+                aggregated_df=aggregated_df,
+                all_forecasts_df=all_forecasts_df,
+                series_best_models=series_best_models,
+                series_selected_models=series_selected_models,
             )
-            full_results[forecaster.name] = res
-            if res.is_valid and res.forecast is not None:
-                for dt, fc_val in res.forecast.items():
-                    lb_val = float(res.lower_bound.loc[dt]) if res.lower_bound is not None else None
-                    ub_val = float(res.upper_bound.loc[dt]) if res.upper_bound is not None else None
-                    all_forecast_records.append(
-                        {
-                            "Series Key": s_key,
-                            "Product ID": prod_id,
-                            "Location ID": loc_id,
-                            "Period": pd.Timestamp(dt).strftime("%Y-%m-%d"),
-                            "Record Type": "Forecast",
-                            "Actual": None,
-                            "Forecast": float(fc_val),
-                            "Lower Bound": lb_val,
-                            "Upper Bound": ub_val,
-                            "Model Name": forecaster.name,
-                            "Parameters": json.dumps(res.parameters_used, default=str),
-                        }
-                    )
-
-        # Strict backtesting-only Best Fit selection (never select on training fit)
-        ranked_best = _choose_ranked_best_model(bt_summary.comparison_df, full_results)
-        if ranked_best is None:
-            best_model = INELIGIBLE_LABEL
-            series_eligibility_status[s_key] = "Ineligible — Insufficient History / Failed Evaluation"
-            series_messages[s_key] = (
-                bt_summary.metric_fallback_note
-                or f"No model met backtesting eligibility criteria for {s_key} ({len(ts)} period(s))."
+            workbench_df = _build_workbench_df(
+                aggregated_df=aggregated_df,
+                all_forecasts_df=all_forecasts_df,
+                series_best_models=series_best_models,
+                series_selected_models=series_selected_models,
+                series_eligibility_status=series_eligibility_status,
             )
-        else:
-            best_model = ranked_best
-            series_eligibility_status[s_key] = "Eligible"
-            series_best_parameters[s_key] = full_results[best_model].parameters_used
-            if bt_summary.metric_fallback_note:
-                series_messages[s_key] = bt_summary.metric_fallback_note
-
-        override = manual_overrides.get(s_key)
-        if override and full_results.get(override, ForecastResult(model_name="")).is_valid:
-            selected_model = override
-        else:
-            selected_model = best_model
-
-        series_best_models[s_key] = best_model
-        series_selected_models[s_key] = selected_model
-
-        comp_df = bt_summary.comparison_df.copy()
-        if not comp_df.empty:
-            comp_df["Model Rank"] = comp_df["Rank"]
-            comp_df["Is Best"] = comp_df["Model Name"] == best_model
-            comp_df["Is Selected"] = comp_df["Model Name"] == selected_model
-            comp_df["Full Forecast Status"] = comp_df["Model Name"].map(
-                lambda n: full_results[n].status if n in full_results else "Not Run"
-            )
-            comp_df["Parameters"] = comp_df["Model Name"].map(
-                lambda n: json.dumps(full_results[n].parameters_used, default=str) if n in full_results else "{}"
-            )
-            comp_df["Selection Status"] = comp_df.apply(
-                lambda r: _compute_selection_status(
-                    model_name=str(r["Model Name"]),
-                    backtest_status=str(r["Model Status"]),
-                    full_status=str(r["Full Forecast Status"]),
-                    best_model=best_model,
-                    selected_model=selected_model,
-                ),
-                axis=1,
-            )
-            comparison_frames.append(comp_df)
-
-        if not bt_summary.backtest_predictions_df.empty:
-            backtest_pred_frames.append(bt_summary.backtest_predictions_df)
-
-    comparison_df = pd.concat(comparison_frames, ignore_index=True) if comparison_frames else pd.DataFrame()
-    all_forecasts_df = pd.DataFrame(all_forecast_records)
-    backtest_predictions_df = (
-        pd.concat(backtest_pred_frames, ignore_index=True) if backtest_pred_frames else pd.DataFrame()
-    )
-    selected_forecasts_df = _assemble_selected_forecasts_df(
-        aggregated_df=aggregated_df,
-        all_forecasts_df=all_forecasts_df,
-        series_best_models=series_best_models,
-        series_selected_models=series_selected_models,
-    )
-    workbench_df = _build_workbench_df(
-        aggregated_df=aggregated_df,
-        all_forecasts_df=all_forecasts_df,
-        series_best_models=series_best_models,
-        series_selected_models=series_selected_models,
-        series_eligibility_status=series_eligibility_status,
-    )
 
     return ForecastRunOutput(
         run_id=run_id,

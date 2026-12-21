@@ -39,7 +39,23 @@ def _execute_and_persist(
     if manual_model_pin and manual_model_pin != "(Auto-Select Best Model)":
         manual_overrides = {s_key: manual_model_pin for s_key in filtered_df["Series Key"].unique()}
 
-    with st.spinner("Running chronological backtesting and generating statistical forecasts..."):
+    total_series = int(filtered_df["Series Key"].nunique()) if "Series Key" in filtered_df.columns else 0
+    with st.status(
+        f"Running chronological backtesting across {total_series:,} series...",
+        expanded=True,
+    ) as status_box:
+        progress_bar = st.progress(
+            0.0,
+            text=f"Backtesting 0 of {total_series:,} series",
+        )
+
+        def _on_progress(done: int, total: int) -> None:
+            frac = min(1.0, float(done) / max(1, int(total)))
+            progress_bar.progress(
+                frac,
+                text=f"Backtesting {done:,} of {total:,} series",
+            )
+
         run_output = run_forecast_pipeline(
             aggregated_df=filtered_df,
             frequency=frequency,
@@ -49,12 +65,21 @@ def _execute_and_persist(
             params=params,
             backtest_config=bt_config,
             manual_model_overrides=manual_overrides,
+            progress_callback=_on_progress,
+        )
+        progress_bar.progress(
+            1.0,
+            text=f"Completed {total_series:,} of {total_series:,} series. Saving snapshot...",
         )
 
         st.session_state["filtered_historical_df"] = filtered_df
         st.session_state["run_output"] = run_output
 
-        valid_comp = run_output.comparison_df[run_output.comparison_df["Model Status"] == "Valid"]
+        valid_comp = (
+            run_output.comparison_df[run_output.comparison_df["Model Status"] == "Valid"]
+            if not run_output.comparison_df.empty and "Model Status" in run_output.comparison_df.columns
+            else pd.DataFrame()
+        )
         avg_wape = (
             float(valid_comp["WAPE"].mean())
             if not valid_comp.empty and valid_comp["WAPE"].notna().any()
@@ -97,6 +122,12 @@ def _execute_and_persist(
                     new_model=sel_m,
                     override_reason="Initial manual override configured in Forecast Configuration",
                 )
+
+        status_box.update(
+            label=f"Completed forecasting for {total_series:,} series ({run_output.run_id})",
+            state="complete",
+            expanded=False,
+        )
 
     st.success(
         f"Snapshot `{run_output.run_id}` saved for {len(run_output.series_selected_models)} "
@@ -162,8 +193,9 @@ def render_forecast_configuration(db: ForecastDatabase) -> None:
             help="WAPE is recommended as default because it handles zero actuals safely.",
         )
 
-    min_dt = pd.to_datetime(agg_df["Period"]).min().date()
-    max_dt = pd.to_datetime(agg_df["Period"]).max().date()
+    p_series = agg_df["Period"] if pd.api.types.is_datetime64_any_dtype(agg_df["Period"]) else pd.to_datetime(agg_df["Period"])
+    min_dt = p_series.min().date()
+    max_dt = p_series.max().date()
     with c4:
         date_range = st.date_input(
             "Historical Period Range",
@@ -177,13 +209,26 @@ def render_forecast_configuration(db: ForecastDatabase) -> None:
     )
 
     render_section_title("2. Product & Location Scope")
-    all_products = sorted(agg_df["Product ID"].unique().tolist())
-    all_locations = sorted(agg_df["Location ID"].unique().tolist())
+    all_products = sorted(agg_df["Product ID"].astype(str).unique().tolist())
+    all_locations = sorted(agg_df["Location ID"].astype(str).unique().tolist())
+    default_prods = all_products if len(all_products) <= 50 else []
+    default_locs = all_locations if len(all_locations) <= 50 else []
     s1, s2 = st.columns(2)
     with s1:
-        selected_products = st.multiselect("Product Selection (empty = all)", options=all_products, default=all_products)
+        selected_products = st.multiselect("Product Selection (empty = all)", options=all_products, default=default_prods)
     with s2:
-        selected_locations = st.multiselect("Location Selection (empty = all)", options=all_locations, default=all_locations)
+        selected_locations = st.multiselect("Location Selection (empty = all)", options=all_locations, default=default_locs)
+
+    p_dt = pd.to_datetime(agg_df["Period"]) if not pd.api.types.is_datetime64_any_dtype(agg_df["Period"]) else agg_df["Period"]
+    scope_mask = (p_dt >= pd.Timestamp(start_dt)) & (p_dt <= pd.Timestamp(end_dt))
+    if selected_products:
+        scope_mask &= agg_df["Product ID"].astype(str).isin(selected_products)
+    if selected_locations:
+        scope_mask &= agg_df["Location ID"].astype(str).isin(selected_locations)
+    scope_series_count = int(agg_df.loc[scope_mask, "Series Key"].nunique())
+    st.caption(
+        f"Scope: **{scope_series_count:,}** Product × Location time series across **{int(scope_mask.sum()):,}** periods."
+    )
 
     render_section_title("3. Algorithms, Selection Mode & Backtesting")
     m1, m2, m3 = st.columns([2.2, 1.4, 1.0])

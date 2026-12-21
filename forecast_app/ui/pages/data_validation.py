@@ -9,6 +9,7 @@ import streamlit as st
 
 from forecast_app.data.aggregator import aggregate_historical_data
 from forecast_app.data.validator import ValidationResult, validate_mapped_data
+from forecast_app.ui.infinite_table import render_infinite_table
 from forecast_app.ui.styles import render_kpi_card, render_page_header, render_section_title
 
 
@@ -126,28 +127,46 @@ def render_data_validation() -> None:
                 sev_types = sorted(val_res.issues_df["Severity"].unique().tolist())
                 sel_sevs = st.multiselect("Filter by Severity", options=sev_types, default=sev_types)
 
-            filtered_issues = val_res.issues_df[
-                val_res.issues_df["Issue Type"].isin(sel_types) & val_res.issues_df["Severity"].isin(sel_sevs)
-            ]
-            # Merge source row context so user can inspect the actual row values
-            if not filtered_issues.empty and "_source_row" in working_df.columns:
-                enriched = filtered_issues.merge(
-                    working_df,
-                    left_on="Source Row",
-                    right_on="_source_row",
-                    how="left",
-                ).drop(columns=["_source_row"], errors="ignore")
-                st.dataframe(enriched, width="stretch", hide_index=True)
-            else:
-                st.dataframe(filtered_issues, width="stretch", hide_index=True)
+            data_ver = st.session_state.get("data_version", len(working_df))
+            val_cache = st.session_state.setdefault("_val_enriched_cache", {})
+            v_key = (data_ver, len(val_res.issues_df), tuple(sel_types), tuple(sel_sevs))
+            if v_key not in val_cache:
+                if len(val_cache) > 6:
+                    val_cache.clear()
+                filtered_issues = val_res.issues_df[
+                    val_res.issues_df["Issue Type"].isin(sel_types) & val_res.issues_df["Severity"].isin(sel_sevs)
+                ]
+                if not filtered_issues.empty and "_source_row" in working_df.columns:
+                    # Only merge rows matching filtered_issues instead of indexing whole working_df
+                    src_ids = filtered_issues["Source Row"].unique()
+                    w_sub = working_df[working_df["_source_row"].isin(src_ids)]
+                    val_cache[v_key] = filtered_issues.merge(
+                        w_sub,
+                        left_on="Source Row",
+                        right_on="_source_row",
+                        how="left",
+                    ).drop(columns=["_source_row"], errors="ignore")
+                else:
+                    val_cache[v_key] = filtered_issues
+
+            display_issues = val_cache[v_key]
+            render_infinite_table(
+                display_issues,
+                key="val_issues",
+                export_df_fn=(lambda: display_issues.to_csv(index=False).encode("utf-8")) if not display_issues.empty else None,
+            )
 
     with tab_edit:
         if val_res.issues_df.empty:
             st.success("All records are clean; no flagged rows to edit or exclude.")
         else:
-            flagged_rows = sorted(val_res.issues_df["Source Row"].unique().tolist())
+            flagged_rows_all = sorted(val_res.issues_df["Source Row"].unique().tolist())
+            flagged_rows = flagged_rows_all[:200]
+            if len(flagged_rows_all) > 200:
+                st.info(f"Showing the first 200 of {len(flagged_rows_all):,} flagged rows in the inline editor for responsiveness.")
+            sub_issues = val_res.issues_df[val_res.issues_df["Source Row"].isin(flagged_rows)]
             issue_map = (
-                val_res.issues_df.groupby("Source Row")["Issue Type"]
+                sub_issues.groupby("Source Row")["Issue Type"]
                 .apply(lambda s: ", ".join(sorted(set(s))))
                 .to_dict()
             )
@@ -214,6 +233,7 @@ def render_data_validation() -> None:
                         st.session_state["validation_result"] = val_new
                         st.session_state["aggregated_df"] = agg_new
                         st.session_state["run_output"] = None
+                        st.session_state.pop("_val_enriched_cache", None)
                         st.success("Validation updated with your edits/exclusions.")
                         st.rerun()
             with b2:
@@ -226,13 +246,19 @@ def render_data_validation() -> None:
                         st.session_state["validation_result"] = val_orig
                         st.session_state["aggregated_df"] = agg_orig
                         st.session_state["run_output"] = None
+                        st.session_state.pop("_val_enriched_cache", None)
                         st.rerun()
 
     with tab_missing:
         if val_res.missing_periods_df.empty:
             st.success(f"No missing {frequency.lower()} periods detected across series.")
         else:
-            st.dataframe(val_res.missing_periods_df, width="stretch", hide_index=True)
+            mp_df = val_res.missing_periods_df
+            render_infinite_table(
+                mp_df,
+                key="val_missing",
+                export_df_fn=lambda: mp_df.to_csv(index=False).encode("utf-8"),
+            )
 
     st.divider()
     nav1, _, nav2 = st.columns([1.5, 2.5, 1.8])

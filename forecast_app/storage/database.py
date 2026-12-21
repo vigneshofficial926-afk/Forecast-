@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional
 import pandas as pd
 
 from forecast_app.config import DEFAULT_DB_PATH
+from forecast_app.utils.timing import timed
 
 
 class ForecastDatabase:
@@ -20,17 +22,36 @@ class ForecastDatabase:
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn: Optional[sqlite3.Connection] = None
         self._initialize_schema()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        if self._conn is None:
+            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
+            conn.execute("PRAGMA cache_size=-32768;")
+            self._conn = conn
+        return self._conn
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        try:
+        with self._lock:
+            conn = self._get_connection()
             with conn:
                 yield conn
-        finally:
-            conn.close()
+
+    def close(self) -> None:
+        """Close the reusable database connection (if open)."""
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                finally:
+                    self._conn = None
 
     def _initialize_schema(self) -> None:
         with self._connect() as conn:
@@ -116,6 +137,21 @@ class ForecastDatabase:
                     forecast_value REAL,
                     FOREIGN KEY (run_id) REFERENCES forecast_runs(run_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS mapping_memory (
+                    signature TEXT PRIMARY KEY,
+                    mapping_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    used_count INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS learned_aliases (
+                    normalized_header TEXT NOT NULL,
+                    field_name TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    hit_count INTEGER NOT NULL DEFAULT 1,
+                    PRIMARY KEY (normalized_header, field_name)
+                );
                 """
             )
             # Safe additive migrations for existing DB files
@@ -126,6 +162,18 @@ class ForecastDatabase:
                 conn.execute("ALTER TABLE model_comparisons ADD COLUMN selection_status TEXT")
             if "parameters_json" not in existing_cols:
                 conn.execute("ALTER TABLE model_comparisons ADD COLUMN parameters_json TEXT")
+            conn.executescript(
+                """
+                CREATE INDEX IF NOT EXISTS idx_mc_run_id ON model_comparisons(run_id);
+                CREATE INDEX IF NOT EXISTS idx_mc_run_series ON model_comparisons(run_id, series_key);
+                CREATE INDEX IF NOT EXISTS idx_fo_run_id ON forecast_outputs(run_id);
+                CREATE INDEX IF NOT EXISTS idx_fo_run_series ON forecast_outputs(run_id, series_key);
+                CREATE INDEX IF NOT EXISTS idx_cf_run_id ON candidate_forecasts(run_id);
+                CREATE INDEX IF NOT EXISTS idx_cf_run_series ON candidate_forecasts(run_id, series_key);
+                CREATE INDEX IF NOT EXISTS idx_moa_run_id ON model_override_audit(run_id);
+                CREATE INDEX IF NOT EXISTS idx_moa_run_series ON model_override_audit(run_id, series_key);
+                """
+            )
 
     def save_config(self, config_name: str, config: Dict[str, Any]) -> None:
         """Save or update a named forecast configuration."""
@@ -175,6 +223,31 @@ class ForecastDatabase:
         all_forecasts_df: Optional[pd.DataFrame] = None,
     ) -> None:
         """Persist a complete immutable forecast snapshot, model comparisons, and forecast series."""
+        with timed("save_forecast_run"):
+            self._save_forecast_run_impl(
+                run_id=run_id,
+                frequency=frequency,
+                horizon=horizon,
+                primary_metric=primary_metric,
+                config=config,
+                summary=summary,
+                comparison_df=comparison_df,
+                forecast_df=forecast_df,
+                all_forecasts_df=all_forecasts_df,
+            )
+
+    def _save_forecast_run_impl(
+        self,
+        run_id: str,
+        frequency: str,
+        horizon: int,
+        primary_metric: str,
+        config: Dict[str, Any],
+        summary: Dict[str, Any],
+        comparison_df: pd.DataFrame,
+        forecast_df: pd.DataFrame,
+        all_forecasts_df: Optional[pd.DataFrame] = None,
+    ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
             conn.execute(
@@ -202,24 +275,41 @@ class ForecastDatabase:
                 comp_rows = [
                     (
                         run_id,
-                        str(r.get("Series Key", "")),
-                        str(r.get("Product ID", "")),
-                        str(r.get("Location ID", "")),
-                        str(r.get("Model Name", "")),
-                        _none_if_na(r.get("MAE")),
-                        _none_if_na(r.get("RMSE")),
-                        _none_if_na(r.get("WAPE")),
-                        _none_if_na(r.get("MAPE")),
-                        _none_if_na(r.get("Forecast Bias")),
-                        _none_if_na(r.get("Forecast Accuracy %")),
-                        str(r.get("Model Status", "")),
-                        int(r["Rank"]) if pd.notna(r.get("Rank")) else None,
-                        1 if bool(r.get("Is Best", False)) else 0,
-                        1 if bool(r.get("Is Selected", False)) else 0,
-                        str(r.get("Selection Status", "")),
-                        str(r.get("Parameters", "{}")),
+                        str(sk),
+                        str(pid),
+                        str(lid),
+                        str(mn),
+                        _none_if_na(mae),
+                        _none_if_na(rmse),
+                        _none_if_na(wape),
+                        _none_if_na(mape),
+                        _none_if_na(bias),
+                        _none_if_na(acc),
+                        str(status),
+                        int(rk) if pd.notna(rk) else None,
+                        1 if bool(ib) else 0,
+                        1 if bool(isel) else 0,
+                        str(sstat),
+                        str(pjson),
                     )
-                    for _, r in comparison_df.iterrows()
+                    for sk, pid, lid, mn, mae, rmse, wape, mape, bias, acc, status, rk, ib, isel, sstat, pjson in zip(
+                        comparison_df["Series Key"] if "Series Key" in comparison_df.columns else [""] * len(comparison_df),
+                        comparison_df["Product ID"] if "Product ID" in comparison_df.columns else [""] * len(comparison_df),
+                        comparison_df["Location ID"] if "Location ID" in comparison_df.columns else [""] * len(comparison_df),
+                        comparison_df["Model Name"] if "Model Name" in comparison_df.columns else [""] * len(comparison_df),
+                        comparison_df["MAE"] if "MAE" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["RMSE"] if "RMSE" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["WAPE"] if "WAPE" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["MAPE"] if "MAPE" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["Forecast Bias"] if "Forecast Bias" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["Forecast Accuracy %"] if "Forecast Accuracy %" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["Model Status"] if "Model Status" in comparison_df.columns else [""] * len(comparison_df),
+                        comparison_df["Rank"] if "Rank" in comparison_df.columns else [None] * len(comparison_df),
+                        comparison_df["Is Best"] if "Is Best" in comparison_df.columns else [False] * len(comparison_df),
+                        comparison_df["Is Selected"] if "Is Selected" in comparison_df.columns else [False] * len(comparison_df),
+                        comparison_df["Selection Status"] if "Selection Status" in comparison_df.columns else [""] * len(comparison_df),
+                        comparison_df["Parameters"] if "Parameters" in comparison_df.columns else ["{}"] * len(comparison_df),
+                    )
                 ]
                 conn.executemany(
                     """
@@ -236,18 +326,29 @@ class ForecastDatabase:
                 fc_rows = [
                     (
                         run_id,
-                        str(r.get("Series Key", "")),
-                        str(r.get("Product ID", "")),
-                        str(r.get("Location ID", "")),
-                        str(r.get("Period", "")),
-                        str(r.get("Record Type", "Forecast")),
-                        _none_if_na(r.get("Actual")),
-                        _none_if_na(r.get("Forecast")),
-                        _none_if_na(r.get("Lower Bound")),
-                        _none_if_na(r.get("Upper Bound")),
-                        str(r.get("Model Name", "")),
+                        str(sk),
+                        str(pid),
+                        str(lid),
+                        str(per),
+                        str(rt),
+                        _none_if_na(act),
+                        _none_if_na(fc),
+                        _none_if_na(lb),
+                        _none_if_na(ub),
+                        str(mn),
                     )
-                    for _, r in forecast_df.iterrows()
+                    for sk, pid, lid, per, rt, act, fc, lb, ub, mn in zip(
+                        forecast_df["Series Key"] if "Series Key" in forecast_df.columns else [""] * len(forecast_df),
+                        forecast_df["Product ID"] if "Product ID" in forecast_df.columns else [""] * len(forecast_df),
+                        forecast_df["Location ID"] if "Location ID" in forecast_df.columns else [""] * len(forecast_df),
+                        forecast_df["Period"] if "Period" in forecast_df.columns else [""] * len(forecast_df),
+                        forecast_df["Record Type"] if "Record Type" in forecast_df.columns else ["Forecast"] * len(forecast_df),
+                        forecast_df["Actual"] if "Actual" in forecast_df.columns else [None] * len(forecast_df),
+                        forecast_df["Forecast"] if "Forecast" in forecast_df.columns else [None] * len(forecast_df),
+                        forecast_df["Lower Bound"] if "Lower Bound" in forecast_df.columns else [None] * len(forecast_df),
+                        forecast_df["Upper Bound"] if "Upper Bound" in forecast_df.columns else [None] * len(forecast_df),
+                        forecast_df["Model Name"] if "Model Name" in forecast_df.columns else [""] * len(forecast_df),
+                    )
                 ]
                 conn.executemany(
                     """
@@ -260,20 +361,24 @@ class ForecastDatabase:
                 )
 
             if all_forecasts_df is not None and not all_forecasts_df.empty:
-                cand_rows = [
-                    (
-                        run_id,
-                        str(r.get("Series Key", "")),
-                        str(r.get("Product ID", "")),
-                        str(r.get("Location ID", "")),
-                        str(r.get("Period", "")),
-                        str(r.get("Model Name", "")),
-                        _none_if_na(r.get("Forecast")),
-                    )
-                    for _, r in all_forecasts_df.iterrows()
-                    if str(r.get("Record Type", "Forecast")) == "Forecast"
-                ]
-                if cand_rows:
+                fc_mask = (
+                    (all_forecasts_df["Record Type"].astype(str) == "Forecast")
+                    if "Record Type" in all_forecasts_df.columns
+                    else pd.Series(True, index=all_forecasts_df.index)
+                )
+                fc_sub = all_forecasts_df[fc_mask]
+                if not fc_sub.empty:
+                    cand_rows = [
+                        (run_id, str(sk), str(pid), str(lid), str(per), str(mn), _none_if_na(fc))
+                        for sk, pid, lid, per, mn, fc in zip(
+                            fc_sub["Series Key"] if "Series Key" in fc_sub.columns else [""] * len(fc_sub),
+                            fc_sub["Product ID"] if "Product ID" in fc_sub.columns else [""] * len(fc_sub),
+                            fc_sub["Location ID"] if "Location ID" in fc_sub.columns else [""] * len(fc_sub),
+                            fc_sub["Period"] if "Period" in fc_sub.columns else [""] * len(fc_sub),
+                            fc_sub["Model Name"] if "Model Name" in fc_sub.columns else [""] * len(fc_sub),
+                            fc_sub["Forecast"] if "Forecast" in fc_sub.columns else [None] * len(fc_sub),
+                        )
+                    ]
                     conn.executemany(
                         """
                         INSERT INTO candidate_forecasts (
@@ -501,6 +606,109 @@ class ForecastDatabase:
                 for r in rows
             ]
         )
+
+    def get_learned_mapping(self, signature: str) -> Optional[Dict[str, Optional[str]]]:
+        """Look up a previously confirmed column mapping by sorted-header SHA-1 signature."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT mapping_json FROM mapping_memory WHERE signature = ?",
+                (signature,),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                "UPDATE mapping_memory SET used_count = used_count + 1 WHERE signature = ?",
+                (signature,),
+            )
+        loaded = json.loads(row["mapping_json"])
+        return dict(loaded) if isinstance(loaded, dict) else None
+
+    def save_learned_mapping(
+        self,
+        signature: str,
+        mapping: Dict[str, Optional[str]],
+    ) -> None:
+        """Persist a confirmed column mapping keyed by sorted-header SHA-1 signature."""
+        now = datetime.now(timezone.utc).isoformat()
+        payload = json.dumps(mapping, sort_keys=True)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO mapping_memory (signature, mapping_json, created_at, used_count)
+                VALUES (?, ?, ?, 1)
+                ON CONFLICT(signature) DO UPDATE SET
+                    mapping_json = excluded.mapping_json,
+                    used_count = mapping_memory.used_count + 1
+                """,
+                (signature, payload, now),
+            )
+
+    def get_learned_aliases(self) -> Dict[str, List[str]]:
+        """Return learned (normalized_header -> field_name) pairs grouped by canonical field."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT normalized_header, field_name FROM learned_aliases ORDER BY hit_count DESC"
+            ).fetchall()
+        grouped: Dict[str, List[str]] = {}
+        for row in rows:
+            grouped.setdefault(str(row["field_name"]), []).append(str(row["normalized_header"]))
+        return grouped
+
+    def save_learned_alias(self, normalized_header: str, field_name: str) -> None:
+        """Persist a single user-corrected normalized header -> field pair."""
+        norm = normalized_header.strip()
+        if not norm:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO learned_aliases (normalized_header, field_name, updated_at, hit_count)
+                VALUES (?, ?, ?, 1)
+                ON CONFLICT(normalized_header, field_name) DO UPDATE SET
+                    updated_at = excluded.updated_at,
+                    hit_count = learned_aliases.hit_count + 1
+                """,
+                (norm, field_name, now),
+            )
+
+    def learn_user_mapping(
+        self,
+        signature: str,
+        mapping: Dict[str, Optional[str]],
+        normalized_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Persist both the file signature mapping and individual header-to-field learned aliases."""
+        now = datetime.now(timezone.utc).isoformat()
+        payload = json.dumps(mapping, sort_keys=True)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO mapping_memory (signature, mapping_json, created_at, used_count)
+                VALUES (?, ?, ?, 1)
+                ON CONFLICT(signature) DO UPDATE SET
+                    mapping_json = excluded.mapping_json,
+                    used_count = mapping_memory.used_count + 1
+                """,
+                (signature, payload, now),
+            )
+            if normalized_headers:
+                for field_name, col_name in mapping.items():
+                    if not col_name:
+                        continue
+                    norm_hdr = normalized_headers.get(str(col_name), "").strip()
+                    if not norm_hdr:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO learned_aliases (normalized_header, field_name, updated_at, hit_count)
+                        VALUES (?, ?, ?, 1)
+                        ON CONFLICT(normalized_header, field_name) DO UPDATE SET
+                            updated_at = excluded.updated_at,
+                            hit_count = learned_aliases.hit_count + 1
+                        """,
+                        (norm_hdr, field_name, now),
+                    )
 
 
 def _none_if_na(value: Any) -> Optional[float]:

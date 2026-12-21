@@ -37,10 +37,10 @@ class SeasonalNaiveForecaster(BaseForecaster):
                 "Missing Seasonality",
                 f"Seasonal Naive requires seasonal_period >= 2, got {m}.",
             )
-        if len(y) < m:
+        if len(y) < 2 * m:
             raise ModelEligibilityError(
                 "Insufficient History",
-                f"Seasonal Naive requires at least {m} periods (1 seasonal cycle), but only {len(y)} period(s) exist.",
+                f"Seasonal Naive requires at least 2 seasonal cycles ({2 * m} periods) for m={m}, got {len(y)} period(s).",
             )
 
         vals = y.to_numpy(dtype=float)

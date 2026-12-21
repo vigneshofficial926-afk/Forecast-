@@ -84,6 +84,7 @@ class TestForecastDatabase(unittest.TestCase):
             self.assertEqual(len(audit), 1)
             self.assertEqual(audit.iloc[0]["Override Model"], "Simple Moving Average")
             self.assertEqual(audit.iloc[0]["Override Reason"], "Prefer smoother weekly baseline")
+            db.close()
 
 
 if __name__ == "__main__":

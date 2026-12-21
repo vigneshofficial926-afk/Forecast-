@@ -52,6 +52,24 @@ class LinearRegressionForecaster(BaseForecaster):
             )
 
         vals = y.to_numpy(dtype=float)
+        if np.all(vals == 0):
+            future_idx = generate_future_index(y.index[-1], horizon, frequency)
+            return ForecastResult(
+                model_name=self.name,
+                forecast=pd.Series(np.zeros(horizon, dtype=float), index=future_idx, name=self.name),
+                lower_bound=None,
+                upper_bound=None,
+                fitted_values=pd.Series(np.zeros(n, dtype=float), index=y.index),
+                parameters_used={
+                    "slope": 0.0,
+                    "intercept": 0.0,
+                    "include_seasonality": False,
+                    "constant_zero_fallback": True,
+                },
+                status="Valid",
+                message="Constant-zero series: fast zero forecast fallback applied.",
+            )
+
         m = int(params.seasonal_period)
         use_seasonality = bool(params.lr_include_seasonality) and m >= 2 and n >= max(8, 2 * m)
 

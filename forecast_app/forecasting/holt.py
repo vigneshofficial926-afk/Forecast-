@@ -42,6 +42,24 @@ class HoltLinearTrendForecaster(BaseForecaster):
             )
 
         vals = y.to_numpy(dtype=float)
+        if np.all(vals == 0):
+            future_idx = generate_future_index(y.index[-1], horizon, frequency)
+            return ForecastResult(
+                model_name=self.name,
+                forecast=pd.Series(np.zeros(horizon, dtype=float), index=future_idx, name=self.name),
+                lower_bound=None,
+                upper_bound=None,
+                fitted_values=pd.Series(np.zeros(len(vals), dtype=float), index=y.index),
+                parameters_used={
+                    "alpha": round(float(params.holt_alpha or 0.2), 4),
+                    "beta": round(float(params.holt_beta or 0.05), 4),
+                    "damped_trend": bool(params.holt_damped_trend),
+                    "constant_zero_fallback": True,
+                },
+                status="Valid",
+                message="Constant-zero series: fast zero forecast fallback applied.",
+            )
+
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ConvergenceWarning)
             model = Holt(

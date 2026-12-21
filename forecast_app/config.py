@@ -8,6 +8,7 @@ from typing import Dict, List
 
 APP_TITLE = "Forecastr"
 APP_SUBTITLE = "Enterprise Demand Planning MVP"
+ENABLE_MOTION = True
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "forecast_history.db"

@@ -3,20 +3,33 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import openpyxl
 from fastapi.testclient import TestClient
 
+from forecast_app.api import server as api_server
 from forecast_app.api.server import app
+from forecast_app.storage.database import ForecastDatabase
 
 SAMPLE_CSV = Path(__file__).resolve().parent.parent / "sample_data" / "sample_sales_weekly.csv"
 
 
 class TestForecastrAPI(unittest.TestCase):
     def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._test_db = ForecastDatabase(Path(self._tmpdir.name) / "api_test.db")
+        self._db_patch = mock.patch.object(api_server, "DB", self._test_db)
+        self._db_patch.start()
         self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        self._db_patch.stop()
+        self._test_db.close()
+        self._tmpdir.cleanup()
 
     def test_health_endpoint(self) -> None:
         resp = self.client.get("/api/health")

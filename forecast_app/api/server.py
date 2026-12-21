@@ -9,8 +9,9 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
+import anyio
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -36,10 +37,12 @@ from forecast_app.data.aggregator import (
     aggregate_historical_data,
     filter_historical_data,
 )
+from forecast_app.data.column_detector import compute_header_signature, normalize_header
 from forecast_app.data.loader import (
     apply_column_mapping,
     clean_transactional_data,
     detect_columns,
+    detect_csv_schema_from_sample,
     detect_planning_frequency,
     get_excel_sheet_names,
     load_uploaded_file,
@@ -80,6 +83,7 @@ class SessionWorkspace:
 
 
 SESSIONS: Dict[str, SessionWorkspace] = {}
+UPLOAD_PROGRESS: Dict[str, Dict[str, Any]] = {}
 DB = ForecastDatabase()
 
 
@@ -160,12 +164,17 @@ def _apply_and_prepare(
     raw_df: pd.DataFrame,
     mapping: Dict[str, Optional[str]],
     frequency: Optional[str] = None,
+    on_step: Optional[Callable[[str, int], None]] = None,
 ) -> None:
+    if on_step:
+        on_step("Cleaning data", 55)
     mapped_df, detected_freq = clean_transactional_data(
         raw_df,
         mapping,
         requested_frequency=frequency,
     )
+    if on_step:
+        on_step("Aggregating by period", 80)
     val_freq = "Weekly" if detected_freq == "Daily" else detected_freq
     val_res = validate_mapped_data(
         mapped_df,
@@ -175,6 +184,8 @@ def _apply_and_prepare(
     )
     agg_df = aggregate_by_granularity(val_res.cleaned_df, detected_freq)
 
+    if on_step:
+        on_step("Finalizing", 95)
     sess.column_mapping = mapping
     sess.planning_frequency = detected_freq
     sess.mapped_df = mapped_df
@@ -283,78 +294,168 @@ async def inspect_excel_sheets(file: UploadFile = File(...)) -> Dict[str, Any]:
     return {"sheets": sheets}
 
 
+@app.get("/api/upload/progress/{upload_id}")
+def get_upload_progress(upload_id: str) -> Dict[str, Any]:
+    return UPLOAD_PROGRESS.get(
+        upload_id,
+        {"step": "Reading file", "progress": 0, "status": "processing"},
+    )
+
+
+def _process_upload_sync(
+    raw_bytes: bytes,
+    filename: str,
+    clean_sheet: Optional[str],
+    session_id: Optional[str],
+    manual_overrides: Optional[str],
+    upload_id: Optional[str],
+) -> Dict[str, Any]:
+    def _set_progress(step: str, pct: int, status: str = "processing") -> None:
+        if upload_id:
+            UPLOAD_PROGRESS[upload_id] = {"step": step, "progress": pct, "status": status}
+
+    try:
+        _set_progress("Reading file", 15)
+        date_fmt: Optional[str] = None
+        usecols: Optional[List[str]] = None
+        detected: Optional[Dict[str, Optional[str]]] = None
+
+        if filename.lower().endswith(".csv"):
+            try:
+                raw_cols, sample_det, date_fmt = detect_csv_schema_from_sample(io.BytesIO(raw_bytes), db=DB)
+                if not manual_overrides and all(
+                    sample_det.get(k) for k in ("date", "product_id", "quantity")
+                ):
+                    detected = sample_det
+                    usecols = [
+                        c
+                        for c in (
+                            sample_det.get("date"),
+                            sample_det.get("product_id"),
+                            sample_det.get("product_desc"),
+                            sample_det.get("location_id"),
+                            sample_det.get("quantity"),
+                        )
+                        if c
+                    ]
+                    usecols = list(dict.fromkeys(usecols))
+            except Exception:
+                detected = None
+                usecols = None
+
+        try:
+            raw_df = load_uploaded_file(
+                io.BytesIO(raw_bytes),
+                filename=filename,
+                sheet_name=clean_sheet,
+                usecols=usecols,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not load uploaded file: {exc}") from exc
+
+        _set_progress("Detecting columns", 35)
+        if detected is None:
+            detected = detect_columns(raw_df, db=DB)
+        if manual_overrides:
+            try:
+                overrides = json.loads(manual_overrides)
+                if isinstance(overrides, dict):
+                    for key in ("date", "product_id", "quantity", "product_desc", "location_id"):
+                        val = overrides.get(key)
+                        if val and str(val) in raw_df.columns:
+                            detected[key] = str(val)
+                    if all(detected.get(k) for k in ("date", "product_id", "quantity")):
+                        cols_list = [str(c) for c in raw_df.columns]
+                        DB.learn_user_mapping(
+                            signature=compute_header_signature(cols_list),
+                            mapping=detected,
+                            normalized_headers={c: normalize_header(c) for c in cols_list},
+                        )
+            except (json.JSONDecodeError, Exception):
+                pass
+
+        missing_items = [
+            (key, label)
+            for key, label in (
+                ("date", "Date"),
+                ("product_id", "Product ID"),
+                ("quantity", "Actual Sales Quantity"),
+            )
+            if not detected.get(key)
+        ]
+        if missing_items:
+            missing_labels = [lbl for _, lbl in missing_items]
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": (
+                        f"Could not automatically detect required column(s): {', '.join(missing_labels)}. "
+                        f"Columns found in file: {', '.join(map(str, raw_df.columns))}."
+                    ),
+                    "missing_fields": [{"key": k, "label": lbl} for k, lbl in missing_items],
+                    "available_columns": [str(c) for c in raw_df.columns],
+                    "sheet_name": clean_sheet,
+                },
+            )
+
+        mapping: Dict[str, Optional[str]] = {
+            "Date": detected["date"],
+            "Product ID": detected["product_id"],
+            "Product Description": detected["product_desc"],
+            "Location ID": detected["location_id"],
+            "Actual Sales Quantity": detected["quantity"],
+        }
+
+        sid = session_id or uuid.uuid4().hex[:12]
+        sess = SessionWorkspace(
+            session_id=sid,
+            raw_df=raw_df,
+            uploaded_filename=filename,
+            sheet_name=clean_sheet,
+        )
+        try:
+            _apply_and_prepare(
+                sess,
+                raw_df,
+                mapping,
+                on_step=lambda st_name, pct: _set_progress(st_name, pct),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not process uploaded file: {exc}") from exc
+
+        SESSIONS[sid] = sess
+        _set_progress("Finalizing", 100, status="done")
+        return _serialize_session_summary(sess)
+    except HTTPException:
+        _set_progress("Error", 100, status="error")
+        raise
+    except Exception:
+        _set_progress("Error", 100, status="error")
+        raise
+
+
 @app.post("/api/upload")
 async def upload_actuals(
     file: UploadFile = File(...),
     sheet_name: Optional[str] = Form(None),
     session_id: Optional[str] = Form(None),
     manual_overrides: Optional[str] = Form(None),
+    upload_id: Optional[str] = Form(None),
 ) -> Dict[str, Any]:
     raw_bytes = await file.read()
     filename = file.filename or "uploaded.csv"
     clean_sheet = sheet_name.strip() if sheet_name and sheet_name.strip() else None
-    try:
-        raw_df = load_uploaded_file(io.BytesIO(raw_bytes), filename=filename, sheet_name=clean_sheet)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not load uploaded file: {exc}") from exc
-
-    detected = detect_columns(raw_df)
-    if manual_overrides:
-        try:
-            overrides = json.loads(manual_overrides)
-            if isinstance(overrides, dict):
-                for key in ("date", "product_id", "quantity", "product_desc", "location_id"):
-                    val = overrides.get(key)
-                    if val and str(val) in raw_df.columns:
-                        detected[key] = str(val)
-        except json.JSONDecodeError:
-            pass
-
-    missing_items = [
-        (key, label)
-        for key, label in (
-            ("date", "Date"),
-            ("product_id", "Product ID"),
-            ("quantity", "Actual Sales Quantity"),
-        )
-        if not detected.get(key)
-    ]
-    if missing_items:
-        missing_labels = [lbl for _, lbl in missing_items]
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "message": (
-                    f"Could not automatically detect required column(s): {', '.join(missing_labels)}. "
-                    f"Columns found in file: {', '.join(map(str, raw_df.columns))}."
-                ),
-                "missing_fields": [{"key": k, "label": lbl} for k, lbl in missing_items],
-                "available_columns": [str(c) for c in raw_df.columns],
-                "sheet_name": clean_sheet,
-            },
-        )
-
-    mapping: Dict[str, Optional[str]] = {
-        "Date": detected["date"],
-        "Product ID": detected["product_id"],
-        "Product Description": detected["product_desc"],
-        "Location ID": detected["location_id"],
-        "Actual Sales Quantity": detected["quantity"],
-    }
-
-    sid = session_id or uuid.uuid4().hex[:12]
-    sess = SessionWorkspace(
-        session_id=sid,
-        raw_df=raw_df,
-        uploaded_filename=filename,
-        sheet_name=clean_sheet,
+    if upload_id:
+        UPLOAD_PROGRESS[upload_id] = {"step": "Reading file", "progress": 10, "status": "processing"}
+    return await anyio.to_thread.run_sync(
+        _process_upload_sync,
+        raw_bytes,
+        filename,
+        clean_sheet,
+        session_id,
+        manual_overrides,
+        upload_id,
     )
-    try:
-        _apply_and_prepare(sess, raw_df, mapping)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not process uploaded file: {exc}") from exc
-    SESSIONS[sid] = sess
-    return _serialize_session_summary(sess)
 
 
 @app.post("/api/actuals/analytics")
@@ -769,7 +870,11 @@ def run_forecast(req: ForecastRunRequest) -> Dict[str, Any]:
     sess.run_output = run_output
     sess.last_refresh = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    valid_comp = run_output.comparison_df[run_output.comparison_df["Model Status"] == "Valid"]
+    valid_comp = (
+        run_output.comparison_df[run_output.comparison_df["Model Status"] == "Valid"]
+        if not run_output.comparison_df.empty and "Model Status" in run_output.comparison_df.columns
+        else pd.DataFrame()
+    )
     avg_wape = float(valid_comp["WAPE"].mean()) if not valid_comp.empty and valid_comp["WAPE"].notna().any() else None
     top_model = run_output.workbench_df["Best Model"].mode().iloc[0] if not run_output.workbench_df.empty else "N/A"
     DB.save_forecast_run(
