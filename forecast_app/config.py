@@ -64,6 +64,7 @@ class ModelParameters:
     ma_window: int = 4
     wma_weights: List[float] = field(default_factory=lambda: [0.1, 0.2, 0.3, 0.4])
     seasonal_period: int = 12  # Auto-adjusted by frequency (52 weekly / 12 monthly) if desired
+    auto_seasonal_period: bool = False  # When True, infer seasonal period per series via ACF
     ses_alpha: float | None = None  # None -> auto-optimize
     holt_alpha: float | None = None
     holt_beta: float | None = None

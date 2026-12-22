@@ -18,6 +18,8 @@ export interface SessionSummary {
   locations: string[];
   series_count: number;
   last_refresh: string;
+  detected_seasonal_period?: number;
+  detected_seasonal_acf?: number | null;
   stage_status: StageStatusFlags;
   column_mapping: Record<string, string | null>;
 }
@@ -61,6 +63,7 @@ export interface ActualsAnalyticsResponse {
     active_skus: number;
     locations: number;
     yoy_growth_pct: number | null;
+    yoy_label?: string;
   };
   trend_series?: Array<{ Period: string; 'Actual Quantity': number }>;
   yoy_series?: Array<{ Period: string; 'Actual Quantity': number }>;
@@ -121,6 +124,7 @@ export interface ForecastParametersPayload {
   ma_window: number;
   wma_weights: number[];
   seasonal_period: number;
+  auto_seasonal_period: boolean;
   ses_alpha: number | null;
   holt_alpha: number | null;
   holt_beta: number | null;

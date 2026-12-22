@@ -65,6 +65,8 @@ class TestForecastrAPI(unittest.TestCase):
         self.assertFalse(an_data["empty"])
         self.assertGreater(an_data["kpis"]["total_volume"], 0)
         self.assertGreater(len(an_data["pivot"]["rows"]), 0)
+        self.assertEqual(an_data["kpis"]["yoy_growth_pct"], 51.2)
+        self.assertIn("Matched 8w", an_data["kpis"]["yoy_label"])
 
         # Pivot Excel export
         piv_resp = self.client.post(
@@ -185,6 +187,42 @@ class TestForecastrAPI(unittest.TestCase):
         )
         self.assertEqual(retry_resp.status_code, 200, retry_resp.text)
         self.assertEqual(retry_resp.json()["products"], ["X1"])
+
+    def test_yoy_growth_matched_windows_and_labels(self) -> None:
+        import pandas as pd
+
+        # 1. Under 13 months -> not enough overlap
+        short_df = pd.DataFrame(
+            {
+                "Period": pd.date_range("2024-01-01", periods=11, freq="MS"),
+                "Actual Quantity": [100.0] * 11,
+            }
+        )
+        pct_short, lbl_short = api_server._compute_yoy_growth(short_df, "Monthly")
+        self.assertIsNone(pct_short)
+        self.assertEqual(lbl_short, "Requires >12m overlap")
+
+        # 2. 14 months (2 matched months: Jan-Feb 2025 vs Jan-Feb 2024) -> symmetric +25%
+        partial_df = pd.DataFrame(
+            {
+                "Period": pd.date_range("2024-01-01", periods=14, freq="MS"),
+                "Actual Quantity": [100.0] * 12 + [125.0, 125.0],
+            }
+        )
+        pct_part, lbl_part = api_server._compute_yoy_growth(partial_df, "Monthly")
+        self.assertEqual(pct_part, 25.0)
+        self.assertEqual(lbl_part, "Matched 2m (Jan–Feb '25 vs prior yr)")
+
+        # 3. Full 24 months -> Last 12m vs prior 12m
+        full_df = pd.DataFrame(
+            {
+                "Period": pd.date_range("2024-01-01", periods=24, freq="MS"),
+                "Actual Quantity": [100.0] * 12 + [120.0] * 12,
+            }
+        )
+        pct_full, lbl_full = api_server._compute_yoy_growth(full_df, "Monthly")
+        self.assertEqual(pct_full, 20.0)
+        self.assertEqual(lbl_full, "Last 12m vs prior 12m")
 
 
 if __name__ == "__main__":

@@ -177,7 +177,135 @@
 
   .fc-chart-box {
     width: 100%;
-    min-height: 360px;
+  }
+
+  .fc-chart-box .hoverlayer {
+    filter: drop-shadow(0 8px 20px rgba(15, 23, 42, 0.12))
+      drop-shadow(0 2px 6px rgba(15, 23, 42, 0.06));
+  }
+
+  .fc-chart-box .hoverlayer rect.bg {
+    rx: 8px;
+    ry: 8px;
+    fill: rgba(255, 255, 255, 0.98) !important;
+    stroke: #cbd5e1 !important;
+    stroke-width: 1px !important;
+  }
+
+  .fc-chart-box .hoverlayer g.hovertext path {
+    stroke-linejoin: round;
+    stroke-width: 1.2px;
+  }
+
+  .fc-chart-box .hoverlayer text {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fc-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    align-items: end;
+  }
+
+  .fc-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 12px;
+  }
+
+  .fc-chart-pair-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    gap: 12px;
+  }
+
+  .fc-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .fc-summary-block {
+    padding: 12px 14px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background-color: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .fc-review-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .fc-review-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 9999px;
+    border: 1px solid #fcd34d;
+    background-color: #fffbeb;
+    color: #92400e;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .fc-review-chip:hover {
+    background-color: #fef3c7;
+    border-color: #f59e0b;
+  }
+
+  .fc-review-chip[data-active='true'] {
+    background-color: #0f2a4a;
+    border-color: #0f2a4a;
+    color: #ffffff;
+  }
+
+  .fc-review-chip-high {
+    border-color: #fca5a5;
+    background-color: #fef2f2;
+    color: #991b1b;
+  }
+
+  .fc-review-chip-high:hover {
+    background-color: #fee2e2;
+    border-color: #ef4444;
+  }
+
+  @media (max-width: 960px) {
+    .fc-filter-grid {
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    }
+
+    .fc-summary-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .fc-kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .fc-kpi-grid > * {
+      padding: 10px 12px !important;
+      min-width: 0;
+    }
+
+    .fc-kpi-grid h3 {
+      font-size: 17px !important;
+      line-height: 1.25 !important;
+      overflow-wrap: anywhere;
+    }
   }
 
   .fc-page-container {

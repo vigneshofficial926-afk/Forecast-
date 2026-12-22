@@ -41,6 +41,8 @@ interface SidebarNavProps {
   activeStage: WorkflowStageId;
   onSelectStage: (stage: WorkflowStageId) => void;
   summary: SessionSummary | null;
+  validationReviewed: boolean;
+  resultsViewed: boolean;
   version: string;
   onResetWorkflow: () => void;
 }
@@ -49,23 +51,28 @@ export function SidebarNav({
   activeStage,
   onSelectStage,
   summary,
+  validationReviewed,
+  resultsViewed,
   version,
   onResetWorkflow,
 }: SidebarNavProps) {
   const actualsDone = Boolean(summary?.stage_status.actuals_complete);
-  const validationDone = Boolean(summary?.stage_status.validation_complete);
+  const validationReady = Boolean(summary?.stage_status.validation_complete);
+  const validationDone = actualsDone && validationReady && validationReviewed;
   const forecastDone = Boolean(summary?.stage_status.forecast_complete);
+  const resultsDone = forecastDone && resultsViewed;
 
   const stageState = (id: WorkflowStageId): 'complete' | 'active' | 'ready' | 'locked' => {
     const isComplete =
       (id === 'actuals' && actualsDone) ||
       (id === 'validation' && validationDone) ||
-      ((id === 'config' || id === 'results') && forecastDone);
+      (id === 'config' && forecastDone) ||
+      (id === 'results' && resultsDone);
 
     const isUnlocked =
       id === 'actuals' ||
       (id === 'validation' && actualsDone) ||
-      (id === 'config' && validationDone) ||
+      (id === 'config' && validationReady) ||
       (id === 'results' && forecastDone);
 
     if (activeStage === id) return 'active';
@@ -100,11 +107,11 @@ export function SidebarNav({
     return <StatusDot variant="neutral" label="Ready" />;
   };
 
-  const readyCount = [
-    true,
+  const completedCount = [
     actualsDone,
     validationDone,
     forecastDone,
+    resultsDone,
   ].filter(Boolean).length;
 
   return (
@@ -125,15 +132,15 @@ export function SidebarNav({
               Workflow Progress
             </Text>
             <Text type="supporting" size="xsm" color="primary" weight="semibold" hasTabularNumbers>
-              {readyCount} of 4 · {Math.round((readyCount / 4) * 100)}%
+              {completedCount} of 4 · {Math.round((completedCount / 4) * 100)}%
             </Text>
           </HStack>
           <ProgressBar
             label="Workflow progress"
             isLabelHidden
-            value={readyCount}
+            value={completedCount}
             max={4}
-            variant={readyCount === 4 ? 'success' : 'accent'}
+            variant={completedCount === 4 ? 'success' : 'accent'}
           />
         </VStack>
       }

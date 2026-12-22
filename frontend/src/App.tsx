@@ -1,12 +1,37 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
+import { Card } from '@astryxdesign/core/Card';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
 import { fetchHealth, resetSessionApi } from './api/client';
 import { SidebarNav } from './components/SidebarNav';
 import { ActualsAnalysisPage } from './pages/ActualsAnalysisPage';
-import { DataValidationPage } from './pages/DataValidationPage';
-import { ForecastConfigurationPage } from './pages/ForecastConfigurationPage';
-import { ForecastResultsPage } from './pages/ForecastResultsPage';
+
+const DataValidationPage = lazy(() =>
+  import('./pages/DataValidationPage').then((m) => ({ default: m.DataValidationPage })),
+);
+const ForecastConfigurationPage = lazy(() =>
+  import('./pages/ForecastConfigurationPage').then((m) => ({
+    default: m.ForecastConfigurationPage,
+  })),
+);
+const ForecastResultsPage = lazy(() =>
+  import('./pages/ForecastResultsPage').then((m) => ({ default: m.ForecastResultsPage })),
+);
+
+function StageLoadingFallback() {
+  return (
+    <Card padding={6}>
+      <HStack gap={3} vAlign="center">
+        <span className="fc-upload-spinner" aria-hidden="true" />
+        <Text size="sm" color="secondary">
+          Loading stage workspace…
+        </Text>
+      </HStack>
+    </Card>
+  );
+}
 import type {
   ForecastConfigState,
   ForecastResponse,
@@ -41,7 +66,8 @@ const DEFAULT_CONFIG: ForecastConfigState = {
   params: {
     ma_window: 4,
     wma_weights: [0.1, 0.2, 0.3, 0.4],
-    seasonal_period: 52,
+    seasonal_period: 12,
+    auto_seasonal_period: true,
     ses_alpha: null,
     holt_alpha: null,
     holt_beta: null,
@@ -65,6 +91,8 @@ export default function App() {
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [forecastConfig, setForecastConfig] = useState<ForecastConfigState>(DEFAULT_CONFIG);
   const [forecastResult, setForecastResult] = useState<ForecastResponse | null>(null);
+  const [validationReviewed, setValidationReviewed] = useState(false);
+  const [resultsViewed, setResultsViewed] = useState(false);
 
   useEffect(() => {
     fetchHealth()
@@ -98,12 +126,29 @@ export default function App() {
         selected_models: health?.models ?? prev.selected_models,
         params: {
           ...prev.params,
-          seasonal_period: freq === 'Monthly' ? 12 : 52,
+          seasonal_period:
+            nextSummary.detected_seasonal_period ?? (freq === 'Monthly' ? 12 : 52),
+          auto_seasonal_period: true,
         },
       }));
       setForecastResult(null);
+      setValidationReviewed(false);
+      setResultsViewed(false);
     }
   };
+
+  const handleSelectStage = (stage: WorkflowStageId) => {
+    setActiveStage(stage);
+    if (stage === 'validation' && nextValidationReady(summary)) {
+      setValidationReviewed(true);
+    }
+    if (stage === 'results' && summary?.stage_status.forecast_complete) {
+      setResultsViewed(true);
+    }
+  };
+
+  const nextValidationReady = (s: SessionSummary | null) =>
+    Boolean(s?.stage_status.actuals_complete && s?.stage_status.validation_complete);
 
   const handleResetWorkflow = async () => {
     if (summary?.session_id) {
@@ -112,13 +157,15 @@ export default function App() {
     setSummary(null);
     setForecastResult(null);
     setForecastConfig(DEFAULT_CONFIG);
+    setValidationReviewed(false);
+    setResultsViewed(false);
     setActiveStage('actuals');
   };
 
   return (
     <AppShell
       height="fill"
-      contentPadding={6}
+      contentPadding={4}
       variant="elevated"
       banner={
         apiOffline ? (
@@ -132,8 +179,10 @@ export default function App() {
       sideNav={
         <SidebarNav
           activeStage={activeStage}
-          onSelectStage={setActiveStage}
+          onSelectStage={handleSelectStage}
           summary={summary}
+          validationReviewed={validationReviewed}
+          resultsViewed={resultsViewed}
           version={health?.version ?? '0.2.0'}
           onResetWorkflow={() => void handleResetWorkflow()}
         />
@@ -144,46 +193,63 @@ export default function App() {
           summary={summary}
           onSessionUpdated={handleSessionUpdated}
           onResetWorkflow={() => void handleResetWorkflow()}
-          onContinueToValidation={() => setActiveStage('validation')}
+          onContinueToValidation={() => handleSelectStage('validation')}
         />
       ) : null}
 
       {activeStage === 'validation' ? (
-        <DataValidationPage
-          summary={summary}
-          onSessionUpdated={(s) => setSummary(s)}
-          onBackToActuals={() => setActiveStage('actuals')}
-          onContinueToConfig={() => setActiveStage('config')}
-        />
+        <Suspense fallback={<StageLoadingFallback />}>
+          <DataValidationPage
+            summary={summary}
+            onSessionUpdated={(s) => {
+              setSummary(s);
+              if (s.stage_status.validation_complete) {
+                setValidationReviewed(true);
+              }
+            }}
+            onBackToActuals={() => handleSelectStage('actuals')}
+            onContinueToConfig={() => {
+              if (summary?.stage_status.validation_complete) {
+                setValidationReviewed(true);
+              }
+              handleSelectStage('config');
+            }}
+          />
+        </Suspense>
       ) : null}
 
       {activeStage === 'config' ? (
-        <ForecastConfigurationPage
-          summary={summary}
-          health={health}
-          config={forecastConfig}
-          onChangeConfig={setForecastConfig}
-          hasForecastResult={Boolean(forecastResult)}
-          onForecastSuccess={(res) => {
-            setForecastResult(res);
-            setSummary(res.summary);
-            setActiveStage('results');
-          }}
-          onBackToValidation={() => setActiveStage('validation')}
-          onGoToResults={() => setActiveStage('results')}
-        />
+        <Suspense fallback={<StageLoadingFallback />}>
+          <ForecastConfigurationPage
+            summary={summary}
+            health={health}
+            config={forecastConfig}
+            onChangeConfig={setForecastConfig}
+            hasForecastResult={Boolean(forecastResult)}
+            onForecastSuccess={(res) => {
+              setForecastResult(res);
+              setSummary(res.summary);
+              setResultsViewed(true);
+              setActiveStage('results');
+            }}
+            onBackToValidation={() => handleSelectStage('validation')}
+            onGoToResults={() => handleSelectStage('results')}
+          />
+        </Suspense>
       ) : null}
 
       {activeStage === 'results' ? (
-        <ForecastResultsPage
-          sessionId={summary?.session_id ?? null}
-          forecastResult={forecastResult}
-          onForecastUpdated={(res) => {
-            setForecastResult(res);
-            setSummary(res.summary);
-          }}
-          onBackToConfig={() => setActiveStage('config')}
-        />
+        <Suspense fallback={<StageLoadingFallback />}>
+          <ForecastResultsPage
+            sessionId={summary?.session_id ?? null}
+            forecastResult={forecastResult}
+            onForecastUpdated={(res) => {
+              setForecastResult(res);
+              setSummary(res.summary);
+            }}
+            onBackToConfig={() => handleSelectStage('config')}
+          />
+        </Suspense>
       ) : null}
     </AppShell>
   );

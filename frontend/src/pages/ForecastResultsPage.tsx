@@ -14,13 +14,14 @@ import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ArrowLeft, Check, Download } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Download, ShieldCheck, TrendingUp } from 'lucide-react';
 import type { Data, Layout } from 'plotly.js';
 import { downloadForecastWorkbook, overrideForecastModelApi } from '../api/client';
 import { KpiCard } from '../components/KpiCard';
 import { PeriodBreakdownCard } from '../components/PeriodBreakdownCard';
 import { PlotlyChart } from '../components/PlotlyChart';
 import type { ForecastResponse } from '../types/api';
+import { buildPlainForecastSummary } from '../utils/forecastSummary';
 
 interface ForecastResultsPageProps {
   sessionId: string | null;
@@ -128,8 +129,15 @@ export function ForecastResultsPage({
         name: 'Historical Actual',
         x: actualRows.map((r) => r.Period),
         y: actualRows.map((r) => r.Actual),
+        customdata: actualRows.map((r) =>
+          r.Actual != null
+            ? Number(r.Actual).toLocaleString(undefined, { maximumFractionDigits: 2 })
+            : '—',
+        ),
         line: { color: '#0f2a4a', width: 2.5 },
         marker: { color: '#0f2a4a', size: 6, symbol: 'circle' },
+        hovertemplate:
+          '<b style="color:#0f2a4a">%{customdata}</b> <span style="color:#64748b">units</span><extra>Historical Actual</extra>',
       },
     ];
 
@@ -195,12 +203,30 @@ export function ForecastResultsPage({
       });
     }
 
+    const selectedModelLabel = forecastResult.series_selected_models[selectedSeries] || '';
+    const fcCustomData = fcRows.map((r) => {
+      const valStr =
+        r.Forecast != null
+          ? Number(r.Forecast).toLocaleString(undefined, { maximumFractionDigits: 2 })
+          : '—';
+      const ciStr =
+        r['Lower Bound'] != null && r['Upper Bound'] != null
+          ? ` · 95% CI: ${Number(r['Lower Bound']).toLocaleString(undefined, {
+              maximumFractionDigits: 1,
+            })} – ${Number(r['Upper Bound']).toLocaleString(undefined, {
+              maximumFractionDigits: 1,
+            })}`
+          : '';
+      return [valStr, ciStr];
+    });
+
     traces.push({
       type: 'scatter',
       mode: 'lines+markers',
-      name: `Selected Forecast (${forecastResult.series_selected_models[selectedSeries] || ''})`,
+      name: `Selected Forecast (${selectedModelLabel})`,
       x: fcRows.map((r) => r.Period),
       y: fcRows.map((r) => r.Forecast),
+      customdata: fcCustomData,
       line: {
         color: '#0f2a4a',
         width: 2.4,
@@ -212,13 +238,14 @@ export function ForecastResultsPage({
         symbol: 'circle',
         line: { color: '#ffffff', width: 1 },
       },
+      hovertemplate: `<b style="color:#0f2a4a">%{customdata[0]}</b> <span style="color:#64748b">units%{customdata[1]}</span><extra>Selected Forecast (${selectedModelLabel})</extra>`,
     });
 
     const firstFcPeriod = firstFc?.Period;
 
     const layout: Partial<Layout> = {
       title: {
-        text: `Historical Actual vs Forecast · ${selectedSeries}`,
+        text: `Actual vs Forecast · ${selectedSeries}`,
       },
       xaxis: { title: { text: 'Period' } },
       yaxis: { title: { text: 'Quantity' } },
@@ -273,15 +300,17 @@ export function ForecastResultsPage({
       y: mRows.map((r) => r.Forecast),
       line: { color: palette[idx % palette.length], width: 2 },
       marker: { size: 5 },
+      hovertemplate:
+        '<b style="color:#0f2a4a">%{fullData.name}</b><br><span style="color:#475569">Period:</span> %{x}<br><span style="color:#475569">Forecast:</span> <b style="color:#0f172a">%{y:,.1f}</b> <span style="color:#64748b">units</span><extra></extra>',
     }));
 
     const layout: Partial<Layout> = {
       title: {
-        text: `Future Forecast Comparison Across Models · ${selectedSeries}`,
+        text: `Model Forecast Comparison · ${selectedSeries}`,
       },
       xaxis: { title: { text: 'Future Period' } },
       yaxis: { title: { text: 'Forecast Quantity' } },
-      margin: { t: 132 },
+      margin: { t: 94 },
     };
     return { traces, layout };
   }, [forecastResult, selectedSeries]);
@@ -301,10 +330,12 @@ export function ForecastResultsPage({
         marker: {
           color: valid.map((r) => (r['Model Name'] === best ? '#14b8a6' : '#0f2a4a')),
         },
+        hovertemplate:
+          '<b style="color:#0f2a4a">%{x}</b><br><span style="color:#475569">Backtesting WAPE:</span> <b style="color:#0f172a">%{y:.2f}%</b><extra></extra>',
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: 'Model Backtesting WAPE % (Lower is Better)' },
+      title: { text: 'Backtesting WAPE %' },
       xaxis: {
         type: 'category',
         tickmode: 'array',
@@ -314,7 +345,7 @@ export function ForecastResultsPage({
         automargin: true,
       },
       yaxis: { title: { text: 'WAPE %' } },
-      margin: { b: 64 },
+      margin: { b: 48 },
     };
     return { traces, layout };
   }, [seriesComparisonRows, forecastResult, selectedSeries]);
@@ -339,10 +370,12 @@ export function ForecastResultsPage({
         x: xModels,
         y: entries.map(([, c]) => c),
         marker: { color: '#0f2a4a' },
+        hovertemplate:
+          '<b style="color:#0f2a4a">%{x}</b><br><span style="color:#475569">Best Fit Series:</span> <b style="color:#0f172a">%{y:,d}</b><extra></extra>',
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: 'Best Fit Model Distribution Across Series' },
+      title: { text: 'Best Fit Distribution' },
       yaxis: {
         title: { text: 'Number of Series' },
         dtick: yDtick,
@@ -357,7 +390,7 @@ export function ForecastResultsPage({
         tickangle: 0,
         automargin: true,
       },
-      margin: { b: 64 },
+      margin: { b: 48 },
     };
     return { traces, layout };
   }, [forecastResult]);
@@ -442,13 +475,18 @@ export function ForecastResultsPage({
     [forecastResult.audit_log],
   );
 
+  const plainSummary = useMemo(
+    () => buildPlainForecastSummary(forecastResult),
+    [forecastResult],
+  );
+
   const selectedSeriesBest = forecastResult.series_best_models[selectedSeries];
   const selectedSeriesActive = forecastResult.series_selected_models[selectedSeries];
   const selectedSeriesMsg = forecastResult.series_messages[selectedSeries];
 
   return (
-    <VStack gap={5} className="fc-page-container">
-      <VStack gap={2}>
+    <VStack gap={3} className="fc-page-container">
+      <VStack gap={1.5}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <Heading level={1} weight="bold">
             Stage 4 · Forecast Results
@@ -465,17 +503,17 @@ export function ForecastResultsPage({
             />
           </HStack>
         </HStack>
-        <Text type="supporting" color="secondary">
+        <Text type="supporting" size="sm" color="secondary">
           Automatic Best Fit selection via {forecastResult.primary_metric} backtesting across{' '}
           {forecastResult.horizon} {forecastResult.frequency.toLowerCase()} horizon periods.
         </Text>
+        <Divider />
       </VStack>
-      <Divider />
 
       {statusBanner ? <Banner status={statusBanner.status} title={statusBanner.text} /> : null}
 
       {/* KPI Row */}
-      <Grid columns={{ minWidth: 185 }} gap={3}>
+      <div className="fc-kpi-grid">
         <KpiCard
           label="Best Fit Model"
           value={forecastResult.kpis.best_fit_model}
@@ -497,28 +535,137 @@ export function ForecastResultsPage({
           sublabel="Positive = over-forecast"
         />
         <KpiCard
-          label="Total Forecast Quantity"
+          label="Total Forecast Qty"
           value={fmtMetric(forecastResult.kpis.total_forecast_qty)}
           sublabel={`${forecastResult.horizon} future periods`}
         />
         <KpiCard
-          label="Total Historical Actual"
+          label="Total Actual Qty"
           value={fmtMetric(forecastResult.kpis.total_historical_qty)}
           sublabel={`${forecastResult.kpis.series_count} series evaluated`}
         />
-      </Grid>
+      </div>
+
+      {/* Plain-Language Executive Summary */}
+      <Card padding={4} elevation="low">
+        <VStack gap={3}>
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+            <Heading level={4} weight="semibold">
+              Forecast Summary in Plain Language
+            </Heading>
+            <Text type="supporting" size="xsm" color="secondary">
+              Quick takeaway on demand volume, confidence, and items to double-check
+            </Text>
+          </HStack>
+
+          <div className="fc-summary-grid">
+            <div className="fc-summary-block">
+              <HStack hAlign="between" vAlign="center" gap={2}>
+                <HStack gap={1.5} vAlign="center">
+                  <TrendingUp size={15} color="#0f2a4a" />
+                  <Text type="label" size="xsm" weight="semibold" color="secondary">
+                    Expected Demand
+                  </Text>
+                </HStack>
+                <Badge
+                  label={plainSummary.demand.badgeLabel}
+                  variant={plainSummary.demand.badgeVariant}
+                />
+              </HStack>
+              <Text type="body" size="sm" weight="semibold">
+                {plainSummary.demand.headline}
+              </Text>
+              <Text type="supporting" size="xsm" color="secondary">
+                {plainSummary.demand.detail}
+              </Text>
+            </div>
+
+            <div className="fc-summary-block">
+              <HStack hAlign="between" vAlign="center" gap={2}>
+                <HStack gap={1.5} vAlign="center">
+                  <ShieldCheck size={15} color="#0d9488" />
+                  <Text type="label" size="xsm" weight="semibold" color="secondary">
+                    Forecast Reliability
+                  </Text>
+                </HStack>
+                <Badge
+                  label={plainSummary.reliability.badgeLabel}
+                  variant={plainSummary.reliability.badgeVariant}
+                />
+              </HStack>
+              <Text type="body" size="sm" weight="semibold">
+                {plainSummary.reliability.headline}
+              </Text>
+              <Text type="supporting" size="xsm" color="secondary">
+                {plainSummary.reliability.detail}
+              </Text>
+            </div>
+
+            <div className="fc-summary-block">
+              <HStack hAlign="between" vAlign="center" gap={2}>
+                <HStack gap={1.5} vAlign="center">
+                  {plainSummary.review.items.length > 0 ? (
+                    <AlertTriangle size={15} color="#d97706" />
+                  ) : (
+                    <CheckCircle2 size={15} color="#059669" />
+                  )}
+                  <Text type="label" size="xsm" weight="semibold" color="secondary">
+                    Needs Review
+                  </Text>
+                </HStack>
+                <Badge
+                  label={plainSummary.review.badgeLabel}
+                  variant={plainSummary.review.badgeVariant}
+                />
+              </HStack>
+              <Text type="body" size="sm" weight="semibold">
+                {plainSummary.review.headline}
+              </Text>
+              <Text type="supporting" size="xsm" color="secondary">
+                {plainSummary.review.detail}
+              </Text>
+              {plainSummary.review.items.length > 0 ? (
+                <div className="fc-review-chips">
+                  {plainSummary.review.items.slice(0, 5).map((item) => (
+                    <button
+                      key={item.seriesKey}
+                      type="button"
+                      title={item.reason}
+                      data-active={selectedSeries === item.seriesKey}
+                      className={
+                        item.severity === 'high'
+                          ? 'fc-review-chip fc-review-chip-high'
+                          : 'fc-review-chip'
+                      }
+                      onClick={() => {
+                        setSelectedSeries(item.seriesKey);
+                        setActiveTab('charts');
+                      }}
+                    >
+                      <span>{item.seriesKey}</span>
+                      <span>· {item.shortReason}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </VStack>
+      </Card>
 
       {/* Series Selector */}
-      <Card padding={4} elevation="none">
+      <Card padding={3} elevation="none">
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <Selector
-            label="Inspect Product + Location Series"
-            value={selectedSeries}
-            onChange={setSelectedSeries}
-            options={seriesKeys.map((k) => ({ value: k, label: k }))}
-            hasSearch
-            width={340}
-          />
+          <div style={{ width: 'min(100%, 340px)' }}>
+            <Selector
+              label="Inspect Product + Location Series"
+              value={selectedSeries}
+              onChange={setSelectedSeries}
+              options={seriesKeys.map((k) => ({ value: k, label: k }))}
+              hasSearch
+              width="100%"
+            />
+          </div>
           <HStack gap={2} vAlign="center" wrap="wrap">
             <Badge label={`Best Fit: ${selectedSeriesBest || 'N/A'}`} variant="success" />
             <Badge
@@ -535,8 +682,8 @@ export function ForecastResultsPage({
       </Card>
 
       {/* View Switcher Tabs */}
-      <Card padding={5} elevation="low">
-        <VStack gap={4}>
+      <Card padding={4} elevation="low">
+        <VStack gap={3}>
           <TabList value={activeTab} onChange={setActiveTab} hasDivider>
             <Tab value="charts" label="Dashboard & Charts" />
             <Tab value="workbench" label="Demand Forecast Grid" />
@@ -545,35 +692,35 @@ export function ForecastResultsPage({
           </TabList>
 
           {activeTab === 'charts' ? (
-            <VStack gap={5}>
+            <VStack gap={3}>
               {actualVsForecastSpec ? (
                 <PlotlyChart
                   data={actualVsForecastSpec.traces}
                   layout={actualVsForecastSpec.layout}
-                  height={400}
+                  height={350}
                 />
               ) : null}
-              <Grid columns={{ minWidth: 360 }} gap={4}>
+              <div className="fc-chart-pair-grid">
                 {modelAccuracySpec ? (
                   <PlotlyChart
                     data={modelAccuracySpec.traces}
                     layout={modelAccuracySpec.layout}
-                    height={360}
+                    height={330}
                   />
                 ) : null}
                 {bestFitDistSpec ? (
                   <PlotlyChart
                     data={bestFitDistSpec.traces}
                     layout={bestFitDistSpec.layout}
-                    height={360}
+                    height={330}
                   />
                 ) : null}
-              </Grid>
+              </div>
               {multiModelTrendSpec ? (
                 <PlotlyChart
                   data={multiModelTrendSpec.traces}
                   layout={multiModelTrendSpec.layout}
-                  height={380}
+                  height={340}
                 />
               ) : null}
             </VStack>

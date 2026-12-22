@@ -21,8 +21,8 @@ export function KpiCard({
   badgeVariant = 'neutral',
 }: KpiCardProps) {
   return (
-    <Card padding={4} elevation="low">
-      <VStack gap={1.5}>
+    <Card padding={3} elevation="low">
+      <VStack gap={1}>
         <HStack hAlign="between" vAlign="center" gap={2}>
           <Text type="label" size="xsm" color="secondary" weight="semibold">
             {label}

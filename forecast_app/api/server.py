@@ -50,6 +50,7 @@ from forecast_app.data.loader import (
 from forecast_app.data.validator import ValidationResult, validate_mapped_data
 from forecast_app.evaluation.backtester import BacktestConfig
 from forecast_app.export.excel_exporter import generate_excel_report
+from forecast_app.forecasting.seasonality import detect_dataset_seasonal_period
 from forecast_app.services.forecast_service import (
     INELIGIBLE_LABEL,
     ForecastRunOutput,
@@ -85,6 +86,89 @@ class SessionWorkspace:
 SESSIONS: Dict[str, SessionWorkspace] = {}
 UPLOAD_PROGRESS: Dict[str, Dict[str, Any]] = {}
 DB = ForecastDatabase()
+
+
+def _compute_yoy_growth(
+    filtered_df: pd.DataFrame,
+    granularity: str,
+) -> tuple[Optional[float], str]:
+    """Compute YoY growth using matched period pairs (up to 12m) and return (pct, label)."""
+    if filtered_df.empty:
+        return None, "No data"
+
+    dt = pd.to_datetime(filtered_df["Period"])
+    period_totals = (
+        filtered_df.assign(_p=dt).groupby("_p", sort=True)["Actual Quantity"].sum()
+    )
+
+    if granularity in ("Weekly", "Monthly"):
+        offset = pd.DateOffset(weeks=52) if granularity == "Weekly" else pd.DateOffset(years=1)
+        full_count = 52 if granularity == "Weekly" else 12
+        min_count = 4 if granularity == "Weekly" else 2
+        unit = "w" if granularity == "Weekly" else "m"
+
+        max_p = period_totals.index.max()
+        recent_floor = max_p - offset
+        matched = [
+            (p, p - offset)
+            for p in period_totals.index
+            if p > recent_floor and (p - offset) in period_totals.index
+        ]
+        if len(matched) < min_count:
+            return None, "Requires >12m overlap"
+
+        recent_vol = float(sum(period_totals[p] for p, _ in matched))
+        prior_vol = float(sum(period_totals[pp] for _, pp in matched))
+        if prior_vol <= 0:
+            return None, "No prior-year baseline"
+
+        yoy_pct = round(((recent_vol - prior_vol) / prior_vol) * 100.0, 1)
+        if len(matched) >= full_count:
+            return yoy_pct, "Last 12m vs prior 12m"
+
+        first_p, last_p = matched[0][0], matched[-1][0]
+        if granularity == "Monthly":
+            span = (
+                f"{first_p.strftime('%b')}–{last_p.strftime('%b')} '{last_p.strftime('%y')}"
+                if first_p.year == last_p.year
+                else f"{first_p.strftime('%b %y')}–{last_p.strftime('%b %y')}"
+            )
+        else:
+            span = (
+                f"{first_p.strftime('%b %d')}–{last_p.strftime('%b %d')} '{last_p.strftime('%y')}"
+                if first_p.year == last_p.year
+                else f"{first_p.strftime('%b %d %y')}–{last_p.strftime('%b %d %y')}"
+            )
+        return yoy_pct, f"Matched {len(matched)}{unit} ({span} vs prior yr)"
+
+    max_dt, min_dt = dt.max(), dt.min()
+    one_yr_ago = max_dt - pd.DateOffset(years=1)
+    if one_yr_ago <= min_dt:
+        return None, "Requires >12m overlap"
+
+    overlap_start = max(one_yr_ago + pd.Timedelta(days=1), min_dt + pd.DateOffset(years=1))
+    overlap_days = int((max_dt - overlap_start).days) + 1
+    if overlap_days < 28:
+        return None, "Requires >12m overlap"
+
+    prior_start = overlap_start - pd.DateOffset(years=1)
+    prior_end = max_dt - pd.DateOffset(years=1)
+    recent_vol = float(
+        filtered_df.loc[(dt >= overlap_start) & (dt <= max_dt), "Actual Quantity"].sum()
+    )
+    prior_vol = float(
+        filtered_df.loc[(dt >= prior_start) & (dt <= prior_end), "Actual Quantity"].sum()
+    )
+    if prior_vol <= 0:
+        return None, "No prior-year baseline"
+
+    yoy_pct = round(((recent_vol - prior_vol) / prior_vol) * 100.0, 1)
+    if overlap_days >= 364:
+        return yoy_pct, "Last 12m vs prior 12m"
+    return (
+        yoy_pct,
+        f"Matched {overlap_days}d ({overlap_start.strftime('%b %d')}–{max_dt.strftime('%b %d')} vs prior yr)",
+    )
 
 
 def _get_session(session_id: str) -> SessionWorkspace:
@@ -137,6 +221,7 @@ def _serialize_session_summary(sess: SessionWorkspace) -> Dict[str, Any]:
     has_actuals = agg_df is not None and not agg_df.empty
     has_validation = val_res is not None and bool(val_res.is_valid) and val_res.valid_rows > 0
     has_forecast = sess.run_output is not None
+    season_info = detect_dataset_seasonal_period(agg_df, sess.planning_frequency)
 
     return {
         "session_id": sess.session_id,
@@ -150,6 +235,8 @@ def _serialize_session_summary(sess: SessionWorkspace) -> Dict[str, Any]:
         "locations": locations,
         "series_count": series_count,
         "last_refresh": sess.last_refresh,
+        "detected_seasonal_period": season_info["suggested_period"],
+        "detected_seasonal_acf": season_info["top_acf"],
         "stage_status": {
             "actuals_complete": has_actuals,
             "validation_complete": has_validation,
@@ -490,15 +577,7 @@ def actuals_analytics(req: ActualsAnalyticsRequest) -> Dict[str, Any]:
     active_skus = int(filtered_df["Product ID"].nunique())
     n_locs = int(filtered_df["Location ID"].nunique())
 
-    max_dt, min_dt = dt.max(), dt.min()
-    yoy_pct: Optional[float] = None
-    if (max_dt - min_dt).days >= 365:
-        recent_start = max_dt - pd.Timedelta(days=364)
-        prior_start = recent_start - pd.Timedelta(days=365)
-        recent_vol = float(filtered_df.loc[dt >= recent_start, "Actual Quantity"].sum())
-        prior_vol = float(filtered_df.loc[(dt >= prior_start) & (dt < recent_start), "Actual Quantity"].sum())
-        if prior_vol > 0:
-            yoy_pct = round(((recent_vol - prior_vol) / prior_vol) * 100.0, 1)
+    yoy_pct, yoy_label = _compute_yoy_growth(filtered_df, granularity)
 
     # Trend chart resampling
     freq_code_map = {"Day": "D", "Month": "MS", "Year": "YS"}
@@ -582,6 +661,7 @@ def actuals_analytics(req: ActualsAnalyticsRequest) -> Dict[str, Any]:
             "active_skus": active_skus,
             "locations": n_locs,
             "yoy_growth_pct": yoy_pct,
+            "yoy_label": yoy_label,
         },
         "trend_series": _df_to_records(trend_agg),
         "yoy_series": yoy_series,
@@ -593,6 +673,18 @@ def actuals_analytics(req: ActualsAnalyticsRequest) -> Dict[str, Any]:
             "rows": _df_to_records(pivot_df),
         },
     }
+
+
+@app.get("/api/actuals/seasonality/{session_id}")
+def detect_session_seasonality(session_id: str, frequency: Optional[str] = None) -> Dict[str, Any]:
+    """Detect dominant seasonal period via detrended ACF for the session's aggregated series."""
+    sess = _get_session(session_id)
+    if sess.validation_result is None or sess.validation_result.cleaned_df.empty:
+        raise HTTPException(status_code=400, detail="No cleaned data available for seasonality detection.")
+    target_freq = frequency or sess.planning_frequency or "Weekly"
+    agg_df = aggregate_by_granularity(sess.validation_result.cleaned_df, target_freq)
+    info = detect_dataset_seasonal_period(agg_df, target_freq)
+    return {"frequency": target_freq, **info}
 
 
 @app.post("/api/actuals/pivot-export")
@@ -832,6 +924,7 @@ def run_forecast(req: ForecastRunRequest) -> Dict[str, Any]:
         ma_window=int(p.get("ma_window", 4)),
         wma_weights=[float(x) for x in wma_weights],
         seasonal_period=int(p.get("seasonal_period", default_seasonal_period(req.frequency))),
+        auto_seasonal_period=bool(p.get("auto_seasonal_period", False)),
         ses_alpha=float(p["ses_alpha"]) if p.get("ses_alpha") is not None else None,
         holt_alpha=float(p["holt_alpha"]) if p.get("holt_alpha") is not None else None,
         holt_beta=float(p["holt_beta"]) if p.get("holt_beta") is not None else None,

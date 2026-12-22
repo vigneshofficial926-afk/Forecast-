@@ -192,7 +192,7 @@ export function DataValidationPage({
       {validation ? (
         <>
           {/* Summary KPI Grid */}
-          <Grid columns={{ minWidth: 165 }} gap={3}>
+          <div className="fc-kpi-grid">
             <KpiCard label="Total Records" value={validation.total_rows.toLocaleString()} />
             <KpiCard
               label="Valid Records"
@@ -202,18 +202,18 @@ export function DataValidationPage({
             />
             <KpiCard label="Duplicates" value={String(counts.duplicates ?? 0)} />
             <KpiCard
-              label="Missing / Invalid Dates"
+              label="Invalid Dates"
               value={String((counts.missing_dates ?? 0) + (counts.invalid_dates ?? 0))}
             />
-            <KpiCard label="Null Quantities" value={String(counts.null_quantities ?? 0)} />
-            <KpiCard label="Negative Quantities" value={String(counts.negative_quantities ?? 0)} />
+            <KpiCard label="Null Qty" value={String(counts.null_quantities ?? 0)} />
+            <KpiCard label="Negative Qty" value={String(counts.negative_quantities ?? 0)} />
             <KpiCard label="Missing Periods" value={String(counts.missing_periods ?? 0)} />
             <KpiCard
-              label="Potential Outliers"
+              label="Outliers"
               value={String(counts.outliers ?? 0)}
               sublabel="Preserved automatically"
             />
-          </Grid>
+          </div>
 
           {/* Summary Messages */}
           {validation.summary_messages.length > 0 ? (

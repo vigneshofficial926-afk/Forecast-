@@ -19,6 +19,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { ArrowLeft, ArrowRight, Bookmark, FolderOpen, Play, Sparkles } from 'lucide-react';
 import {
+  detectSeasonalityApi,
   listSavedConfigs,
   loadSavedConfig,
   runForecastPipelineApi,
@@ -285,15 +286,28 @@ export function ForecastConfigurationPage({
                   : nextFreq === 'Weekly'
                     ? 12
                     : 6;
-                onChangeConfig({
+                const fallbackM = nextFreq === 'Weekly' ? 52 : 12;
+                const nextConfig: ForecastConfigState = {
                   ...config,
                   frequency: nextFreq,
                   horizon: nextHorizon,
                   params: {
                     ...config.params,
-                    seasonal_period: nextFreq === 'Weekly' ? 52 : 12,
+                    seasonal_period: fallbackM,
                   },
-                });
+                };
+                onChangeConfig(nextConfig);
+                detectSeasonalityApi(summary.session_id, nextFreq)
+                  .then((info) => {
+                    onChangeConfig({
+                      ...nextConfig,
+                      params: {
+                        ...nextConfig.params,
+                        seasonal_period: info.suggested_period,
+                      },
+                    });
+                  })
+                  .catch(() => {});
               }}
               options={[
                 { value: 'Weekly', label: 'Weekly' },
@@ -306,6 +320,16 @@ export function ForecastConfigurationPage({
               value={String(config.horizon)}
               onChange={(v) => onChangeConfig({ ...config, horizon: Number(v) })}
               options={horizonOptions}
+              width="100%"
+            />
+            <NumberInput
+              label="Seasonal Period (m)"
+              value={config.params.seasonal_period}
+              min={2}
+              max={60}
+              isIntegerOnly
+              hasNumberSteppers
+              onChange={(v) => updateParams({ seasonal_period: v })}
               width="100%"
             />
             <Selector
@@ -335,6 +359,22 @@ export function ForecastConfigurationPage({
               width="100%"
             />
           </Grid>
+
+          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+            <CheckboxInput
+              label="Auto-detect seasonal period per series via autocorrelation (ACF)"
+              value={config.params.auto_seasonal_period}
+              onChange={(c) => updateParams({ auto_seasonal_period: c })}
+            />
+            <Badge
+              label={
+                summary.detected_seasonal_acf != null
+                  ? `Detected cycle: ${summary.detected_seasonal_period} periods (ACF ${summary.detected_seasonal_acf.toFixed(2)})`
+                  : `Default cycle: ${config.params.seasonal_period} periods`
+              }
+              variant={summary.detected_seasonal_acf != null ? 'success' : 'info'}
+            />
+          </HStack>
 
           <Grid columns={{ minWidth: 260 }} gap={3}>
             <MultiSelector
@@ -484,16 +524,6 @@ export function ForecastConfigurationPage({
                 isIntegerOnly
                 hasNumberSteppers
                 onChange={(v) => updateParams({ ma_window: v })}
-                width="100%"
-              />
-              <NumberInput
-                label="Seasonal Period"
-                value={config.params.seasonal_period}
-                min={2}
-                max={60}
-                isIntegerOnly
-                hasNumberSteppers
-                onChange={(v) => updateParams({ seasonal_period: v })}
                 width="100%"
               />
               <TextInput

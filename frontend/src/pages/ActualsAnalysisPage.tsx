@@ -344,7 +344,7 @@ export function ActualsAnalysisPage({
             setUploadPct(prog.progress);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }, 250);
 
     let succeeded = false;
@@ -561,9 +561,9 @@ export function ActualsAnalysisPage({
     const y = series.map((r) => r['Actual Quantity']);
 
     const titleMap: Record<'Day' | 'Month' | 'Year', string> = {
-      Day: 'Daily Actual Sales Trend',
-      Month: 'Monthly Actual Sales Trend',
-      Year: 'Yearly Actual Sales Trend',
+      Day: 'Daily Sales Trend',
+      Month: 'Monthly Sales Trend',
+      Year: 'Yearly Sales Trend',
     };
 
     const tickFormatMap: Record<'Day' | 'Month' | 'Year', string> = {
@@ -576,27 +576,29 @@ export function ActualsAnalysisPage({
 
     const traces: Data[] = useBarsForYear
       ? [
-          {
-            type: 'bar',
-            name: 'Actual Sales',
-            x,
-            y,
-            marker: { color: '#0f2a4a' },
-            hovertemplate: '%{x|%Y}<br>Quantity: %{y:,.0f}<extra></extra>',
-          },
-        ]
+        {
+          type: 'bar',
+          name: 'Actual Sales',
+          x,
+          y,
+          marker: { color: '#0f2a4a' },
+          hovertemplate:
+            '<b style="color:#0f2a4a">%{y:,.0f}</b> <span style="color:#64748b">units</span><extra>Actual Sales</extra>',
+        },
+      ]
       : [
-          {
-            type: 'scatter',
-            mode: 'lines+markers',
-            name: 'Actual Sales',
-            x,
-            y,
-            line: { color: '#0f2a4a', width: 2.5 },
-            marker: { color: '#14b8a6', size: 6 },
-            hovertemplate: `%{x|${tickFormatMap[effectiveLevel]}}<br>Quantity: %{y:,.0f}<extra></extra>`,
-          },
-        ];
+        {
+          type: 'scatter',
+          mode: 'lines+markers',
+          name: 'Actual Sales',
+          x,
+          y,
+          line: { color: '#0f2a4a', width: 2.5 },
+          marker: { color: '#14b8a6', size: 6 },
+          hovertemplate:
+            '<b style="color:#0f2a4a">%{y:,.0f}</b> <span style="color:#64748b">units</span><extra>Actual Sales</extra>',
+        },
+      ];
 
     if (yoyOverlay && effectiveLevel !== 'Year' && (analytics?.yoy_series?.length ?? 0) > 0) {
       const yoy = analytics!.yoy_series!;
@@ -607,6 +609,8 @@ export function ActualsAnalysisPage({
         x: yoy.map((r) => r.Period),
         y: yoy.map((r) => r['Actual Quantity']),
         line: { color: '#94a3b8', width: 1.8, dash: 'dot' },
+        hovertemplate:
+          '<b style="color:#334155">%{y:,.0f}</b> <span style="color:#64748b">units</span><extra>Prior Year (YoY)</extra>',
       });
     }
 
@@ -638,11 +642,13 @@ export function ActualsAnalysisPage({
         x: rows.map((r) => r['Actual Quantity']),
         y: rows.map((r) => r['Product ID']),
         marker: { color: '#0f2a4a' },
+        hovertemplate:
+          '<b style="color:#0f2a4a">%{y}</b><br><span style="color:#475569">Volume:</span> <b style="color:#0f172a">%{x:,.0f}</b> <span style="color:#64748b">units</span><extra></extra>',
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: `Top ${topN} Products by Volume` },
-      margin: { l: 100 },
+      title: { text: `Top ${topN} Products` },
+      margin: { l: 88 },
       xaxis: { title: { text: 'Quantity' } },
     };
     return { data, layout };
@@ -657,11 +663,13 @@ export function ActualsAnalysisPage({
         x: rows.map((r) => r['Actual Quantity']),
         y: rows.map((r) => r['Location ID']),
         marker: { color: '#14b8a6' },
+        hovertemplate:
+          '<b style="color:#0f2a4a">%{y}</b><br><span style="color:#475569">Volume:</span> <b style="color:#0f172a">%{x:,.0f}</b> <span style="color:#64748b">units</span><extra></extra>',
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: `Top ${topN} Locations by Volume` },
-      margin: { l: 100 },
+      title: { text: `Top ${topN} Locations` },
+      margin: { l: 88 },
       xaxis: { title: { text: 'Quantity' } },
     };
     return { data, layout };
@@ -677,11 +685,13 @@ export function ActualsAnalysisPage({
         y: hm.years,
         z: hm.z,
         colorscale: 'Teal',
+        hovertemplate:
+          '<b style="color:#0f2a4a">%{x} %{y}</b><br><span style="color:#475569">Volume:</span> <b style="color:#0f172a">%{z:,.0f}</b> <span style="color:#64748b">units</span><extra></extra>',
       },
     ];
     const layout: Partial<Layout> = {
-      title: { text: 'Seasonality Heatmap (Month × Year)' },
-      margin: { l: 64 },
+      title: { text: 'Monthly Seasonality' },
+      margin: { l: 56 },
       xaxis: { title: { text: 'Month' } },
       yaxis: { title: { text: 'Year' }, type: 'category' },
     };
@@ -717,9 +727,9 @@ export function ActualsAnalysisPage({
   }, [analytics?.pivot?.rows]);
 
   return (
-    <VStack gap={5} className="fc-page-container">
+    <VStack gap={3} className="fc-page-container">
       {/* Header row with inline right-aligned status badge */}
-      <VStack gap={2}>
+      <VStack gap={1.5}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <Heading level={1} weight="bold">
             Stage 1 · Actuals Analysis
@@ -729,11 +739,11 @@ export function ActualsAnalysisPage({
             variant={summary ? 'success' : 'neutral'}
           />
         </HStack>
-        <Text type="supporting" color="secondary">
+        <Text type="supporting" size="sm" color="secondary">
           Upload historical sales actuals, explore volume trends and SKU breakdowns, and pivot demand across locations.
         </Text>
+        <Divider />
       </VStack>
-      <Divider />
 
       <input
         key={fileInputKey}
@@ -896,18 +906,18 @@ export function ActualsAnalysisPage({
         </VStack>
       ) : (
         /* STATE 2: DATA LOADED */
-        <VStack gap={5}>
+        <VStack gap={3}>
           {isProcessing ? renderInlineProgressCard() : null}
           {/* Compact summary strip */}
-          <Card padding={4} elevation="low">
-            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+          <Card padding={3} elevation="low">
+            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
               <HStack gap={2} vAlign="center" wrap="wrap">
-                <FileSpreadsheet size={18} color="var(--color-accent)" />
-                <Text type="body" weight="semibold">
+                <FileSpreadsheet size={16} color="var(--color-accent)" />
+                <Text type="body" size="sm" weight="semibold">
                   {summary.filename}
                   {summary.sheet_name ? ` (${summary.sheet_name})` : ''}
                 </Text>
-                <Text type="supporting" color="secondary" hasTabularNumbers>
+                <Text type="supporting" size="xsm" color="secondary" hasTabularNumbers>
                   · {summary.raw_rows.toLocaleString()} rows · {summary.planning_frequency} ·{' '}
                   {summary.min_date} to {summary.max_date} · {summary.products.length} products ·{' '}
                   {summary.locations.length} locations
@@ -928,8 +938,8 @@ export function ActualsAnalysisPage({
           </Card>
 
           {/* Filter bar */}
-          <Card padding={4} elevation="none">
-            <Grid columns={{ minWidth: 200 }} gap={3} align="end">
+          <Card padding={3} elevation="none">
+            <div className="fc-filter-grid">
               <MultiSelector
                 label="Products"
                 options={summary.products.map((p) => ({ value: p, label: p }))}
@@ -983,7 +993,7 @@ export function ActualsAnalysisPage({
                 ]}
                 width="100%"
               />
-            </Grid>
+            </div>
           </Card>
 
           {analyticsError ? (
@@ -1010,14 +1020,14 @@ export function ActualsAnalysisPage({
           ) : analytics?.kpis ? (
             <>
               {/* KPI row */}
-              <Grid columns={{ minWidth: 180 }} gap={3}>
+              <div className="fc-kpi-grid">
                 <KpiCard
                   label="Total Volume"
                   value={fmtNum(analytics.kpis.total_volume)}
                   sublabel="Filtered units sold"
                 />
                 <KpiCard
-                  label="Avg Monthly Volume"
+                  label="Avg Monthly Vol"
                   value={fmtNum(analytics.kpis.avg_monthly_volume)}
                   sublabel={`Across ${analytics.kpis.months_count} months`}
                 />
@@ -1052,13 +1062,13 @@ export function ActualsAnalysisPage({
                         ? 'success'
                         : 'warning'
                   }
-                  sublabel="Last 12m vs prior 12m"
+                  sublabel={analytics.kpis.yoy_label || 'Last 12m vs prior 12m'}
                 />
-              </Grid>
+              </div>
 
               {/* Analysis tabs */}
-              <Card padding={5} elevation="low">
-                <VStack gap={4}>
+              <Card padding={4} elevation="low">
+                <VStack gap={3}>
                   <TabList value={activeTab} onChange={setActiveTab} hasDivider>
                     <Tab value="trend" label="Trend" />
                     <Tab value="breakdown" label="Breakdown" />
@@ -1066,7 +1076,7 @@ export function ActualsAnalysisPage({
                   </TabList>
 
                   {activeTab === 'trend' ? (
-                    <VStack gap={3}>
+                    <VStack gap={2}>
                       <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
                         <HStack gap={3} vAlign="center">
                           <CheckboxInput
@@ -1111,13 +1121,13 @@ export function ActualsAnalysisPage({
                       <PlotlyChart
                         data={trendChartSpec.traces}
                         layout={trendChartSpec.layout}
-                        height={400}
+                        height={340}
                       />
                     </VStack>
                   ) : null}
 
                   {activeTab === 'breakdown' ? (
-                    <VStack gap={4}>
+                    <VStack gap={3}>
                       <HStack hAlign="between" vAlign="center" wrap="wrap">
                         <Slider
                           label={`Top N entities (${topN})`}
@@ -1131,23 +1141,23 @@ export function ActualsAnalysisPage({
                           width={280}
                         />
                       </HStack>
-                      <Grid columns={{ minWidth: 340 }} gap={4}>
+                      <div className="fc-chart-pair-grid">
                         <PlotlyChart
                           data={topProductsSpec.data}
                           layout={topProductsSpec.layout}
-                          height={360}
+                          height={320}
                         />
                         <PlotlyChart
                           data={topLocationsSpec.data}
                           layout={topLocationsSpec.layout}
-                          height={360}
+                          height={320}
                         />
-                      </Grid>
+                      </div>
                       {heatmapSpec ? (
                         <PlotlyChart
                           data={heatmapSpec.data}
                           layout={heatmapSpec.layout}
-                          height={320}
+                          height={290}
                         />
                       ) : null}
                     </VStack>

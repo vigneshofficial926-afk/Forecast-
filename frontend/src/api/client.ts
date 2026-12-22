@@ -213,6 +213,25 @@ export async function resetSessionApi(sessionId: string): Promise<void> {
   await fetch(`/api/session/reset/${encodeURIComponent(sessionId)}`, { method: 'POST' });
 }
 
+export interface SeasonalityDetectionResponse {
+  frequency: string;
+  suggested_period: number;
+  default_period: number;
+  detected_count: number;
+  sampled_count: number;
+  top_acf: number | null;
+}
+
+export async function detectSeasonalityApi(
+  sessionId: string,
+  frequency: 'Weekly' | 'Monthly',
+): Promise<SeasonalityDetectionResponse> {
+  const res = await fetch(
+    `/api/actuals/seasonality/${encodeURIComponent(sessionId)}?frequency=${encodeURIComponent(frequency)}`,
+  );
+  return handleResponse<SeasonalityDetectionResponse>(res);
+}
+
 function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

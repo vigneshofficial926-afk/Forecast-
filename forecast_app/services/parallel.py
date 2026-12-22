@@ -17,15 +17,22 @@ import threading
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
+from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
 from forecast_app.config import ModelParameters
-from forecast_app.evaluation.backtester import BacktestConfig, BacktestSummary, run_series_backtest
+from forecast_app.evaluation.backtester import (
+    BacktestConfig,
+    BacktestSummary,
+    build_chronological_folds,
+    run_series_backtest,
+)
 from forecast_app.forecasting.base import BaseForecaster, ForecastResult
 from forecast_app.forecasting.registry import get_all_forecasters
+from forecast_app.forecasting.seasonality import detect_series_seasonal_period
 
 INELIGIBLE_LABEL = "No Eligible Best Fit"
 PARALLEL_MIN_SERIES = 8
@@ -171,12 +178,26 @@ def _process_one_series(task: Dict[str, Any]) -> Dict[str, Any]:
             "forecast_records": [],
         }
 
+    bt_params = params
+    full_params = params
+    if getattr(params, "auto_seasonal_period", False) and len(ts) >= 8:
+        folds = build_chronological_folds(len(ts), horizon, backtest_config)
+        if folds:
+            first_train_end = folds[0][1]
+            bt_m, _ = detect_series_seasonal_period(
+                ts.iloc[:first_train_end],
+                default_m=params.seasonal_period,
+            )
+            bt_params = replace(params, seasonal_period=bt_m)
+        full_m, _ = detect_series_seasonal_period(ts, default_m=params.seasonal_period)
+        full_params = replace(params, seasonal_period=full_m)
+
     bt_summary = run_series_backtest(
         series=ts,
         forecasters=forecasters,
         horizon=horizon,
         frequency=frequency,
-        params=params,
+        params=bt_params,
         config=backtest_config,
         series_key=s_key,
         product_id=prod_id,
@@ -190,7 +211,7 @@ def _process_one_series(task: Dict[str, Any]) -> Dict[str, Any]:
             series=ts,
             horizon=horizon,
             frequency=frequency,
-            params=params,
+            params=full_params,
         )
         full_results[forecaster.name] = res
         if res.is_valid and res.forecast is not None:
