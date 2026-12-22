@@ -8,6 +8,8 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Download, Pencil, Search, Star } from 'lucide-react';
 
+import { formatQuantity } from '../utils/numberFormat';
+
 interface ForecastWorkbenchCardProps {
   rows: Array<Record<string, any>>;
   isExporting: boolean;
@@ -59,13 +61,8 @@ const MODEL_NAME_TO_WORKBENCH_COL: Record<string, string> = {
 };
 
 const formatForecastNumber = (val: unknown): string | null => {
-  if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) {
-    return null;
-  }
-  return Number(val).toLocaleString(undefined, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
+  const formatted = formatQuantity(val, 1);
+  return formatted === '—' ? null : formatted;
 };
 
 export function ForecastWorkbenchCard({

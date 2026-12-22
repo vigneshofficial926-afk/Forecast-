@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -17,7 +17,7 @@ import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ArrowLeft, ArrowRight, Bookmark, FolderOpen, Play, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bookmark, FolderOpen, Play } from 'lucide-react';
 import {
   detectSeasonalityApi,
   listSavedConfigs,
@@ -37,6 +37,13 @@ type IsoDate = `${number}${number}${number}${number}-${number}${number}-${number
 const asIsoDate = (val: string | null | undefined): IsoDate | undefined => {
   if (!val || !/^\d{4}-\d{2}-\d{2}$/.test(val)) return undefined;
   return val as IsoDate;
+};
+
+const METRIC_FULL_LABELS: Record<string, string> = {
+  WAPE: 'Weighted Absolute % Error (WAPE)',
+  MAE: 'Mean Absolute Error (MAE)',
+  RMSE: 'Root Mean Squared Error (RMSE)',
+  MAPE: 'Mean Absolute % Error (MAPE)',
 };
 
 interface ForecastConfigurationPageProps {
@@ -99,8 +106,8 @@ export function ForecastConfigurationPage({
     return (
       <EmptyState
         title="Validation not complete"
-        description="Complete Stage 2 (Data Validation) before configuring and running forecasts."
-        actions={<Button label="Go to Data Validation" variant="primary" onClick={onBackToValidation} />}
+        description="Finish Data validation before configuring and running forecasts."
+        actions={<Button label="Go to data validation" variant="primary" onClick={onBackToValidation} />}
       />
     );
   }
@@ -210,73 +217,83 @@ export function ForecastConfigurationPage({
     }
   };
 
+  const seriesCount =
+    config.products.length === 0 || config.locations.length === 0
+      ? 0
+      : config.products.length === summary.products.length &&
+          config.locations.length === summary.locations.length
+        ? summary.series_count
+        : config.products.length * config.locations.length;
+  const activeModelCount = config.auto_compare ? models.length : config.selected_models.length;
+  const horizonUnit =
+    config.frequency === 'Weekly'
+      ? config.horizon === 1
+        ? 'week'
+        : 'weeks'
+      : config.horizon === 1
+        ? 'month'
+        : 'months';
+  const runSummaryText = `${seriesCount.toLocaleString()} series · ${config.horizon} ${horizonUnit} · ${activeModelCount} ${activeModelCount === 1 ? 'model' : 'models'}`;
+
   return (
-    <VStack gap={5} className="fc-page-container">
-      <VStack gap={2}>
-        <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-          <Heading level={1} weight="bold">
-            Stage 3 · Forecast Configuration
-          </Heading>
-          <Badge
-            label={hasForecastResult ? 'Forecast Ready' : 'Ready to Run'}
-            variant={hasForecastResult ? 'success' : 'info'}
-          />
-        </HStack>
-        <Text type="supporting" color="secondary">
-          Configure planning horizon, product/location scope, rolling or expanding-window backtesting, and model hyperparameters.
+    <VStack gap={4} className="fc-page-container">
+      <VStack gap={1}>
+        <Heading level={1} weight="bold">
+          Forecast configuration
+        </Heading>
+        <Text type="supporting" size="sm" color="secondary">
+          Choose forecast horizon, scope, and model settings.
         </Text>
+        <Divider />
       </VStack>
-      <Divider />
 
       {bannerMsg ? <Banner status={bannerMsg.status} title={bannerMsg.text} /> : null}
 
-      {/* Saved Presets */}
-      <Card padding={4} elevation="none">
-        <Grid columns={{ minWidth: 240 }} gap={4} align="end">
-          <HStack gap={2} vAlign="end">
-            <Selector
-              label="Load Saved SQLite Preset"
-              value={selectedPreset}
-              onChange={setSelectedPreset}
-              placeholder="No saved presets"
-              isDisabled={savedConfigs.length === 0}
-              options={savedConfigs.map((c) => ({ value: c, label: c }))}
-              width="100%"
-            />
-            <Button
-              label="Load"
-              variant="secondary"
-              icon={<FolderOpen size={15} />}
-              isDisabled={!selectedPreset}
-              onClick={handleLoadPreset}
-            />
-          </HStack>
-          <HStack gap={2} vAlign="end">
-            <TextInput
-              label="Save Current Settings as Preset"
-              value={newPresetName}
-              onChange={setNewPresetName}
-              width="100%"
-            />
-            <Button
-              label="Save"
-              variant="secondary"
-              icon={<Bookmark size={15} />}
-              onClick={handleSavePreset}
-            />
-          </HStack>
-        </Grid>
-      </Card>
+      {/* Saved Presets — compact toolbar */}
+      <div className="fc-preset-bar">
+        <Selector
+          label="Load preset"
+          value={selectedPreset}
+          onChange={setSelectedPreset}
+          placeholder="No saved presets"
+          isDisabled={savedConfigs.length === 0 || isRunning}
+          options={savedConfigs.map((c) => ({ value: c, label: c }))}
+          width="100%"
+        />
+        <Button
+          label="Load"
+          variant="secondary"
+          size="sm"
+          icon={<FolderOpen size={14} />}
+          isDisabled={!selectedPreset || isRunning}
+          onClick={handleLoadPreset}
+        />
+        <TextInput
+          label="Save preset"
+          value={newPresetName}
+          isDisabled={isRunning}
+          onChange={setNewPresetName}
+          width="100%"
+        />
+        <Button
+          label="Save"
+          variant="secondary"
+          size="sm"
+          icon={<Bookmark size={14} />}
+          isDisabled={!newPresetName.trim() || isRunning}
+          onClick={handleSavePreset}
+        />
+      </div>
 
       {/* Horizon & Scope */}
-      <Card padding={5} elevation="low">
-        <VStack gap={4}>
+      <Card padding={4}>
+        <VStack gap={3}>
           <Heading level={3} weight="semibold">
-            1. Horizon & Series Scope
+            Horizon &amp; scope
           </Heading>
-          <Grid columns={{ minWidth: 200 }} gap={3} align="end">
+          <div className="fc-config-grid-3">
             <Selector
-              label="Planning Frequency"
+              label="Frequency"
               value={config.frequency}
               onChange={(val) => {
                 const nextFreq = val as 'Weekly' | 'Monthly';
@@ -316,14 +333,15 @@ export function ForecastConfigurationPage({
               width="100%"
             />
             <Selector
-              label="Forecast Horizon"
+              label="Forecast horizon"
+              labelTooltip="Number of future weeks or months to project beyond the last historical period."
               value={String(config.horizon)}
               onChange={(v) => onChangeConfig({ ...config, horizon: Number(v) })}
               options={horizonOptions}
               width="100%"
             />
             <NumberInput
-              label="Seasonal Period (m)"
+              label="Seasonal period (m)"
               value={config.params.seasonal_period}
               min={2}
               max={60}
@@ -333,17 +351,18 @@ export function ForecastConfigurationPage({
               width="100%"
             />
             <Selector
-              label="Primary Selection Metric"
+              label="Selection metric"
+              labelTooltip="WAPE scales error by total volume and stays safe when actuals contain zeros."
               value={config.primary_metric}
               onChange={(v) => onChangeConfig({ ...config, primary_metric: v })}
               options={metrics.map((m) => ({
                 value: m,
-                label: m === 'WAPE' ? 'WAPE (Recommended Default)' : m,
+                label: METRIC_FULL_LABELS[m] || m,
               }))}
               width="100%"
             />
             <DateInput
-              label="Historical Start"
+              label="Historical start"
               value={asIsoDate(config.start_date || summary.min_date)}
               min={asIsoDate(summary.min_date)}
               max={asIsoDate(summary.max_date)}
@@ -351,34 +370,38 @@ export function ForecastConfigurationPage({
               width="100%"
             />
             <DateInput
-              label="Historical End"
+              label="Historical end"
               value={asIsoDate(config.end_date || summary.max_date)}
               min={asIsoDate(summary.min_date)}
               max={asIsoDate(summary.max_date)}
               onChange={(v) => onChangeConfig({ ...config, end_date: v || summary.max_date })}
               width="100%"
             />
-          </Grid>
+          </div>
 
-          <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
-            <CheckboxInput
-              label="Auto-detect seasonal period per series via autocorrelation (ACF)"
-              value={config.params.auto_seasonal_period}
-              onChange={(c) => updateParams({ auto_seasonal_period: c })}
-            />
-            <Badge
-              label={
-                summary.detected_seasonal_acf != null
+          <VStack gap={1}>
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <CheckboxInput
+                label="Auto-detect seasonal cycle per series"
+                value={config.params.auto_seasonal_period}
+                onChange={(c) => updateParams({ auto_seasonal_period: c })}
+              />
+              <Text type="supporting" size="xsm" color="secondary" hasTabularNumbers>
+                {summary.detected_seasonal_acf != null
                   ? `Detected cycle: ${summary.detected_seasonal_period} periods (ACF ${summary.detected_seasonal_acf.toFixed(2)})`
-                  : `Default cycle: ${config.params.seasonal_period} periods`
-              }
-              variant={summary.detected_seasonal_acf != null ? 'success' : 'info'}
-            />
-          </HStack>
+                  : `Fallback cycle: ${config.params.seasonal_period} periods`}
+              </Text>
+            </HStack>
+            <span className="fc-helper-text">
+              {config.params.auto_seasonal_period
+                ? 'Series with 8+ periods detect their own cycle; Seasonal period (m) is used as a fallback.'
+                : 'Every series uses the Seasonal period (m) set above.'}
+            </span>
+          </VStack>
 
-          <Grid columns={{ minWidth: 260 }} gap={3}>
+          <div className="fc-config-grid-2">
             <MultiSelector
-              label="Products to Forecast"
+              label="Products"
               options={summary.products.map((p) => ({ value: p, label: p }))}
               value={config.products}
               onChange={(v) => onChangeConfig({ ...config, products: v })}
@@ -388,7 +411,7 @@ export function ForecastConfigurationPage({
               width="100%"
             />
             <MultiSelector
-              label="Locations to Forecast"
+              label="Locations"
               options={summary.locations.map((l) => ({ value: l, label: l }))}
               value={config.locations}
               onChange={(v) => onChangeConfig({ ...config, locations: v })}
@@ -397,34 +420,42 @@ export function ForecastConfigurationPage({
               triggerDisplay="count"
               width="100%"
             />
-          </Grid>
+          </div>
         </VStack>
       </Card>
 
       {/* Models & Backtesting */}
-      <Card padding={5} elevation="low">
-        <VStack gap={4}>
+      <Card padding={4}>
+        <VStack gap={3}>
           <Heading level={3} weight="semibold">
-            2. Model Selection & Backtesting
+            Models &amp; backtesting
           </Heading>
           <CheckboxInput
-            label="Automatic model comparison across all 9 statistical algorithms (Select lowest-error Best Fit per Product + Location)"
+            label="Automatically compare all 9 models per series"
             value={config.auto_compare}
             onChange={(checked) => onChangeConfig({ ...config, auto_compare: checked })}
           />
-          <Grid columns={{ minWidth: 220 }} gap={3} align="end">
-            <MultiSelector
-              label="Algorithms Enabled"
-              options={models.map((m) => ({ value: m, label: m }))}
-              value={config.selected_models}
-              isDisabled={config.auto_compare}
-              onChange={(v) => onChangeConfig({ ...config, selected_models: v })}
-              hasSelectAll
-              triggerDisplay="count"
-              width="100%"
-            />
+
+          {config.auto_compare ? (
+            <div className="fc-info-note">
+              Tests all {models.length} models on each series and picks the lowest-error fit. Uncheck to choose models manually.
+            </div>
+          ) : null}
+
+          <div className={config.auto_compare ? 'fc-config-grid-3' : 'fc-config-grid-4'}>
+            {!config.auto_compare ? (
+              <MultiSelector
+                label="Models enabled"
+                options={models.map((m) => ({ value: m, label: m }))}
+                value={config.selected_models}
+                onChange={(v) => onChangeConfig({ ...config, selected_models: v })}
+                hasSelectAll
+                triggerDisplay="count"
+                width="100%"
+              />
+            ) : null}
             <Selector
-              label="Optional Global Manual Override"
+              label="Pin one model"
               value={config.manual_model_pin || '(Auto-Select Best Model)'}
               onChange={(v) =>
                 onChangeConfig({
@@ -433,25 +464,27 @@ export function ForecastConfigurationPage({
                 })
               }
               options={[
-                { value: '(Auto-Select Best Model)', label: '(Auto-Select Best Model)' },
+                { value: '(Auto-Select Best Model)', label: 'Automatic (best fit)' },
                 ...models.map((m) => ({ value: m, label: m })),
               ]}
               width="100%"
             />
             <Selector
-              label="Backtesting Strategy"
+              label="Backtesting strategy"
+              labelTooltip="Expanding window uses all prior history; rolling origin keeps a fixed-length training window."
               value={config.backtest_strategy}
               onChange={(v) =>
                 onChangeConfig({ ...config, backtest_strategy: v as 'expanding' | 'rolling' })
               }
               options={[
-                { value: 'expanding', label: 'Expanding Window' },
-                { value: 'rolling', label: 'Rolling Origin' },
+                { value: 'expanding', label: 'Expanding window' },
+                { value: 'rolling', label: 'Rolling origin' },
               ]}
               width="100%"
             />
             <NumberInput
-              label="Validation Folds"
+              label="Validation folds"
+              labelTooltip="Number of chronological backtest splits evaluated per series without future leakage."
               value={config.backtest_splits}
               min={1}
               max={6}
@@ -461,160 +494,176 @@ export function ForecastConfigurationPage({
               onChange={(v) => onChangeConfig({ ...config, backtest_splits: v })}
               width="100%"
             />
-          </Grid>
+          </div>
         </VStack>
       </Card>
 
-      {/* Algorithm Parameters */}
-      <Card padding={5} elevation="low">
-        <VStack gap={4}>
-          <Heading level={3} weight="semibold">
-            3. Statistical Algorithm Parameters
-          </Heading>
-          <TabList value={paramTab} onChange={setParamTab} hasDivider>
-            <Tab value="smoothing" label="Smoothing & Trend" />
-            <Tab value="averages" label="Moving Averages & Seasonality" />
-            <Tab value="intermittent" label="Regression, Croston & Intervals" />
-          </TabList>
+      {/* Algorithm Parameters — collapsed by default under Advanced settings */}
+      <Card padding={4}>
+        <Collapsible
+          defaultIsOpen={false}
+          chevronPosition="end"
+          trigger={
+            <Heading level={3} weight="semibold">
+              Advanced model parameters
+            </Heading>
+          }
+        >
+          <VStack gap={3} paddingBlockStart={3}>
+            <TabList value={paramTab} onChange={setParamTab} hasDivider>
+              <Tab value="smoothing" label="Smoothing & trend" />
+              <Tab value="averages" label="Moving averages" />
+              <Tab value="intermittent" label="Regression, Croston & intervals" />
+            </TabList>
 
-          {paramTab === 'smoothing' ? (
-            <Grid columns={{ minWidth: 210 }} gap={3} align="end">
-              <Selector
-                label="Holt-Winters Trend Component"
-                value={config.params.hw_trend ?? 'none'}
-                onChange={(v) => updateParams({ hw_trend: v === 'none' ? null : v })}
-                options={[
-                  { value: 'add', label: 'Additive (add)' },
-                  { value: 'mul', label: 'Multiplicative (mul)' },
-                  { value: 'none', label: 'None' },
-                ]}
-                width="100%"
-              />
-              <Selector
-                label="Holt-Winters Seasonal Component"
-                value={config.params.hw_seasonal ?? 'none'}
-                onChange={(v) => updateParams({ hw_seasonal: v === 'none' ? null : v })}
-                options={[
-                  { value: 'add', label: 'Additive (add)' },
-                  { value: 'mul', label: 'Multiplicative (mul)' },
-                  { value: 'none', label: 'None' },
-                ]}
-                width="100%"
-              />
-              <CheckboxInput
-                label="Dampen Holt Linear trend"
-                value={config.params.holt_damped_trend}
-                onChange={(c) => updateParams({ holt_damped_trend: c })}
-              />
-              <CheckboxInput
-                label="Dampen Holt-Winters trend"
-                value={config.params.hw_damped_trend}
-                onChange={(c) => updateParams({ hw_damped_trend: c })}
-              />
-            </Grid>
-          ) : null}
+            {paramTab === 'smoothing' ? (
+              <Grid columns={{ minWidth: 210 }} gap={3} align="end">
+                <Selector
+                  label="Holt-Winters Trend Component"
+                  value={config.params.hw_trend ?? 'none'}
+                  onChange={(v) => updateParams({ hw_trend: v === 'none' ? null : v })}
+                  options={[
+                    { value: 'add', label: 'Additive (add)' },
+                    { value: 'mul', label: 'Multiplicative (mul)' },
+                    { value: 'none', label: 'None' },
+                  ]}
+                  width="100%"
+                />
+                <Selector
+                  label="Holt-Winters Seasonal Component"
+                  value={config.params.hw_seasonal ?? 'none'}
+                  onChange={(v) => updateParams({ hw_seasonal: v === 'none' ? null : v })}
+                  options={[
+                    { value: 'add', label: 'Additive (add)' },
+                    { value: 'mul', label: 'Multiplicative (mul)' },
+                    { value: 'none', label: 'None' },
+                  ]}
+                  width="100%"
+                />
+                <CheckboxInput
+                  label="Dampen Holt Linear trend"
+                  value={config.params.holt_damped_trend}
+                  onChange={(c) => updateParams({ holt_damped_trend: c })}
+                />
+                <CheckboxInput
+                  label="Dampen Holt-Winters trend"
+                  value={config.params.hw_damped_trend}
+                  onChange={(c) => updateParams({ hw_damped_trend: c })}
+                />
+              </Grid>
+            ) : null}
 
-          {paramTab === 'averages' ? (
-            <Grid columns={{ minWidth: 210 }} gap={3} align="end">
-              <NumberInput
-                label="Moving Average Window"
-                value={config.params.ma_window}
-                min={2}
-                max={24}
-                isIntegerOnly
-                hasNumberSteppers
-                onChange={(v) => updateParams({ ma_window: v })}
-                width="100%"
-              />
-              <TextInput
-                label="WMA Weights (comma-separated)"
-                value={wmaText}
-                onChange={setWmaText}
-                width="100%"
-              />
-            </Grid>
-          ) : null}
+            {paramTab === 'averages' ? (
+              <Grid columns={{ minWidth: 210 }} gap={3} align="end">
+                <NumberInput
+                  label="Moving Average Window"
+                  value={config.params.ma_window}
+                  min={2}
+                  max={24}
+                  isIntegerOnly
+                  hasNumberSteppers
+                  onChange={(v) => updateParams({ ma_window: v })}
+                  width="100%"
+                />
+                <TextInput
+                  label="WMA Weights (comma-separated)"
+                  value={wmaText}
+                  onChange={setWmaText}
+                  width="100%"
+                />
+              </Grid>
+            ) : null}
 
-          {paramTab === 'intermittent' ? (
-            <Grid columns={{ minWidth: 210 }} gap={3} align="end">
-              <Selector
-                label="Croston Variant"
-                value={config.params.croston_method}
-                onChange={(v) => updateParams({ croston_method: v })}
-                options={[
-                  { value: 'classic', label: 'Classic Croston' },
-                  { value: 'sba', label: 'Syntetos-Boylan (SBA)' },
-                ]}
-                width="100%"
-              />
-              <NumberInput
-                label="Croston Alpha"
-                value={config.params.croston_alpha}
-                min={0.01}
-                max={0.99}
-                step={0.05}
-                onChange={(v) => updateParams({ croston_alpha: v })}
-                width="100%"
-              />
-              <NumberInput
-                label="Confidence Interval Level"
-                value={config.params.confidence_level}
-                min={0.5}
-                max={0.99}
-                step={0.05}
-                onChange={(v) => updateParams({ confidence_level: v })}
-                width="100%"
-              />
-              <CheckboxInput
-                label="Linear Regression: include seasonal harmonics"
-                value={config.params.lr_include_seasonality}
-                onChange={(c) => updateParams({ lr_include_seasonality: c })}
-              />
-              <CheckboxInput
-                label="Restrict Croston to intermittent series"
-                value={config.params.croston_require_intermittent}
-                onChange={(c) => updateParams({ croston_require_intermittent: c })}
-              />
-            </Grid>
-          ) : null}
-        </VStack>
+            {paramTab === 'intermittent' ? (
+              <Grid columns={{ minWidth: 210 }} gap={3} align="end">
+                <Selector
+                  label="Croston Variant"
+                  value={config.params.croston_method}
+                  onChange={(v) => updateParams({ croston_method: v })}
+                  options={[
+                    { value: 'classic', label: 'Classic Croston' },
+                    { value: 'sba', label: 'Syntetos-Boylan (SBA)' },
+                  ]}
+                  width="100%"
+                />
+                <NumberInput
+                  label="Croston Alpha"
+                  value={config.params.croston_alpha}
+                  min={0.01}
+                  max={0.99}
+                  step={0.05}
+                  onChange={(v) => updateParams({ croston_alpha: v })}
+                  width="100%"
+                />
+                <NumberInput
+                  label="Confidence Interval Level"
+                  value={config.params.confidence_level}
+                  min={0.5}
+                  max={0.99}
+                  step={0.05}
+                  onChange={(v) => updateParams({ confidence_level: v })}
+                  width="100%"
+                />
+                <CheckboxInput
+                  label="Linear Regression: include seasonal harmonics"
+                  value={config.params.lr_include_seasonality}
+                  onChange={(c) => updateParams({ lr_include_seasonality: c })}
+                />
+                <CheckboxInput
+                  label="Restrict Croston to intermittent series"
+                  value={config.params.croston_require_intermittent}
+                  onChange={(c) => updateParams({ croston_require_intermittent: c })}
+                />
+              </Grid>
+            ) : null}
+          </VStack>
+        </Collapsible>
       </Card>
 
-      {/* Run Actions + Navigation */}
-      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+      {/* Sticky Bottom Run Bar */}
+      <div className="fc-sticky-action-bar">
         <Button
-          label="Back to Data Validation"
+          label="Back"
           variant="secondary"
           icon={<ArrowLeft size={15} />}
+          isDisabled={isRunning}
           onClick={onBackToValidation}
         />
 
-        <HStack gap={3} wrap="wrap">
+        <HStack gap={3} vAlign="center" wrap="wrap">
+          <span className="fc-run-summary">{runSummaryText}</span>
+
+          {!config.auto_compare ? (
+            <Button
+              label={isRunning ? 'Running…' : 'Run selected'}
+              variant="secondary"
+              icon={<Play size={15} />}
+              isLoading={isRunning}
+              isDisabled={isRunning || config.selected_models.length === 0}
+              onClick={() => void executeForecast(false)}
+            />
+          ) : null}
+
           <Button
-            label="Run Selected Models"
-            variant="secondary"
+            label={isRunning ? 'Generating…' : 'Run forecast'}
+            variant="primary"
             icon={<Play size={15} />}
             isLoading={isRunning}
-            isDisabled={config.auto_compare}
-            onClick={() => void executeForecast(false)}
-          />
-          <Button
-            label="Run All Models (Auto Best Fit)"
-            variant="primary"
-            icon={<Sparkles size={15} />}
-            isLoading={isRunning}
+            isDisabled={isRunning}
             onClick={() => void executeForecast(true)}
           />
+
           {hasForecastResult ? (
             <Button
-              label="View Forecast Results"
+              label="View results"
               variant="secondary"
               endContent={<ArrowRight size={15} />}
+              isDisabled={isRunning}
               onClick={onGoToResults}
             />
           ) : null}
         </HStack>
-      </HStack>
+      </div>
     </VStack>
   );
 }

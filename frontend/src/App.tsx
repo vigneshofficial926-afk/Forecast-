@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Card } from '@astryxdesign/core/Card';
@@ -93,6 +94,8 @@ export default function App() {
   const [forecastResult, setForecastResult] = useState<ForecastResponse | null>(null);
   const [validationReviewed, setValidationReviewed] = useState(false);
   const [resultsViewed, setResultsViewed] = useState(false);
+  const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   useEffect(() => {
     fetchHealth()
@@ -151,22 +154,33 @@ export default function App() {
     Boolean(s?.stage_status.actuals_complete && s?.stage_status.validation_complete);
 
   const handleResetWorkflow = async () => {
-    if (summary?.session_id) {
-      await resetSessionApi(summary.session_id).catch(() => {});
+    setIsResetting(true);
+    try {
+      if (summary?.session_id) {
+        await resetSessionApi(summary.session_id).catch(() => {});
+      }
+      setSummary(null);
+      setForecastResult(null);
+      setForecastConfig(DEFAULT_CONFIG);
+      setValidationReviewed(false);
+      setResultsViewed(false);
+      setActiveStage('actuals');
+      setIsResetDialogOpen(false);
+    } finally {
+      setIsResetting(false);
     }
-    setSummary(null);
-    setForecastResult(null);
-    setForecastConfig(DEFAULT_CONFIG);
-    setValidationReviewed(false);
-    setResultsViewed(false);
-    setActiveStage('actuals');
+  };
+
+  const requestResetWorkflow = () => {
+    if (!summary) return;
+    setIsResetDialogOpen(true);
   };
 
   return (
     <AppShell
       height="fill"
       contentPadding={4}
-      variant="elevated"
+      variant="wash"
       banner={
         apiOffline ? (
           <Banner
@@ -184,7 +198,7 @@ export default function App() {
           validationReviewed={validationReviewed}
           resultsViewed={resultsViewed}
           version={health?.version ?? '0.2.0'}
-          onResetWorkflow={() => void handleResetWorkflow()}
+          onResetWorkflow={requestResetWorkflow}
         />
       }
     >
@@ -192,7 +206,7 @@ export default function App() {
         <ActualsAnalysisPage
           summary={summary}
           onSessionUpdated={handleSessionUpdated}
-          onResetWorkflow={() => void handleResetWorkflow()}
+          onResetWorkflow={requestResetWorkflow}
           onContinueToValidation={() => handleSelectStage('validation')}
         />
       ) : null}
@@ -251,6 +265,18 @@ export default function App() {
           />
         </Suspense>
       ) : null}
+
+      <AlertDialog
+        isOpen={isResetDialogOpen}
+        onOpenChange={setIsResetDialogOpen}
+        title="Reset workflow?"
+        description="This will clear the loaded dataset, validation changes, model configuration, and generated forecast results."
+        cancelLabel="Cancel"
+        actionLabel="Reset workflow"
+        actionVariant="destructive"
+        isActionLoading={isResetting}
+        onAction={() => void handleResetWorkflow()}
+      />
     </AppShell>
   );
 }

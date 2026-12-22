@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
@@ -6,7 +7,6 @@ import { Card } from '@astryxdesign/core/Card';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { Divider } from '@astryxdesign/core/Divider';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
-import { Grid } from '@astryxdesign/core/Grid';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -14,10 +14,11 @@ import { Table } from '@astryxdesign/core/Table';
 import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ArrowLeft, ArrowRight, RefreshCw, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, RefreshCw, RotateCcw } from 'lucide-react';
 import { fetchValidation, rerunValidation } from '../api/client';
 import { KpiCard } from '../components/KpiCard';
 import type { SessionSummary, ValidationResponse } from '../types/api';
+import { formatCount } from '../utils/numberFormat';
 
 interface DataValidationPageProps {
   summary: SessionSummary | null;
@@ -42,6 +43,7 @@ export function DataValidationPage({
   const [fillMissing, setFillMissing] = useState(true);
 
   const [activeTab, setActiveTab] = useState<string>('flagged');
+  const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
 
   // Inline correction state keyed by _source_row
   const [rowEdits, setRowEdits] = useState<Record<number, Record<string, any>>>({});
@@ -161,82 +163,164 @@ export function DataValidationPage({
     return (
       <EmptyState
         title="No actuals loaded yet"
-        description="Upload a historical sales dataset in Stage 1 before running data validation."
-        actions={<Button label="Go to Actuals Analysis" variant="primary" onClick={onBackToActuals} />}
+        description="Upload a sales file in Actuals analysis before running validation."
+        actions={<Button label="Go to actuals analysis" variant="primary" onClick={onBackToActuals} />}
       />
     );
   }
 
   const counts = validation?.counts ?? {};
+  const duplicatesCount = counts.duplicates ?? 0;
+  const invalidDatesCount = (counts.missing_dates ?? 0) + (counts.invalid_dates ?? 0);
+  const nullQtyCount = counts.null_quantities ?? 0;
+  const negativeQtyCount = counts.negative_quantities ?? 0;
+  const missingPeriodsCount = counts.missing_periods ?? 0;
+  const outliersCount = counts.outliers ?? 0;
+
+  const hasPolicyChanges = Boolean(
+    validation &&
+      (frequency !== validation.policies.frequency ||
+        negativePolicy !== validation.policies.negative_policy ||
+        duplicatePolicy !== validation.policies.duplicate_policy ||
+        fillMissing !== validation.policies.fill_missing),
+  );
+
+  const hasAnyTabItems =
+    flaggedRowsWithId.length > 0 || issuesWithId.length > 0 || missingWithId.length > 0;
+
+  useEffect(() => {
+    if (!hasAnyTabItems) return;
+    if (activeTab === 'flagged' && flaggedRowsWithId.length === 0) {
+      if (issuesWithId.length > 0) setActiveTab('issues');
+      else if (missingWithId.length > 0) setActiveTab('missing');
+    } else if (activeTab === 'issues' && issuesWithId.length === 0) {
+      if (flaggedRowsWithId.length > 0) setActiveTab('flagged');
+      else if (missingWithId.length > 0) setActiveTab('missing');
+    } else if (activeTab === 'missing' && missingWithId.length === 0) {
+      if (flaggedRowsWithId.length > 0) setActiveTab('flagged');
+      else if (issuesWithId.length > 0) setActiveTab('issues');
+    }
+  }, [hasAnyTabItems, activeTab, flaggedRowsWithId.length, issuesWithId.length, missingWithId.length]);
+
+  const hasIssuesOrWarnings =
+    !validation?.is_valid ||
+    (validation?.invalid_rows ?? 0) > 0 ||
+    hasAnyTabItems;
 
   return (
-    <VStack gap={5} className="fc-page-container">
-      <VStack gap={2}>
+    <VStack gap={4} className="fc-page-container">
+      <VStack gap={1}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
           <Heading level={1} weight="bold">
-            Stage 2 · Data Validation
+            Data validation
           </Heading>
-          <Badge
-            label={validation?.is_valid ? 'Validation Passed' : 'Review Required'}
-            variant={validation?.is_valid ? 'success' : 'warning'}
-          />
+          {validation && !validation.is_valid ? (
+            <Badge label="Needs attention" variant="warning" />
+          ) : null}
         </HStack>
-        <Text type="supporting" color="secondary">
-          Audit dates, duplicates, missing periods, and anomalies. Correct or confirm exclusions before configuring statistical models.
+        <Text type="supporting" size="sm" color="secondary">
+          Check dates, duplicates, missing periods, and anomalies before forecasting.
         </Text>
+        <Divider />
       </VStack>
-      <Divider />
 
       {error ? <Banner status="error" title="Validation error" description={error} /> : null}
 
       {validation ? (
         <>
-          {/* Summary KPI Grid */}
-          <div className="fc-kpi-grid">
-            <KpiCard label="Total Records" value={validation.total_rows.toLocaleString()} />
-            <KpiCard
-              label="Valid Records"
-              value={validation.valid_rows.toLocaleString()}
-              badgeLabel={validation.invalid_rows === 0 ? 'Clean' : `${validation.invalid_rows} flagged`}
-              badgeVariant={validation.invalid_rows === 0 ? 'success' : 'warning'}
-            />
-            <KpiCard label="Duplicates" value={String(counts.duplicates ?? 0)} />
-            <KpiCard
-              label="Invalid Dates"
-              value={String((counts.missing_dates ?? 0) + (counts.invalid_dates ?? 0))}
-            />
-            <KpiCard label="Null Qty" value={String(counts.null_quantities ?? 0)} />
-            <KpiCard label="Negative Qty" value={String(counts.negative_quantities ?? 0)} />
-            <KpiCard label="Missing Periods" value={String(counts.missing_periods ?? 0)} />
-            <KpiCard
-              label="Outliers"
-              value={String(counts.outliers ?? 0)}
-              sublabel="Preserved automatically"
-            />
-          </div>
+          {/* Grouped Record Overview (2) + Compact Issue Counts Grid (6) */}
+          <VStack gap={3}>
+            <div className="fc-val-overview-grid">
+              <KpiCard
+                label="Total records"
+                value={formatCount(validation.total_rows)}
+                sublabel="Uploaded rows"
+              />
+              <KpiCard
+                label="Valid records"
+                value={formatCount(validation.valid_rows)}
+                valueTone={validation.invalid_rows > 0 ? 'warning' : 'positive'}
+                sublabel={
+                  validation.invalid_rows > 0
+                    ? `${formatCount(validation.invalid_rows)} flagged of ${formatCount(validation.total_rows)}`
+                    : 'All rows ready'
+                }
+              />
+            </div>
 
-          {/* Summary Messages */}
-          {validation.summary_messages.length > 0 ? (
-            <VStack gap={2}>
-              {validation.summary_messages.map((msg, idx) => (
-                <Banner
-                  key={idx}
-                  status={validation.is_valid ? 'info' : 'warning'}
-                  title={msg}
-                />
-              ))}
-            </VStack>
+            <div className="fc-val-issues-grid">
+              <KpiCard
+                label="Duplicates"
+                value={formatCount(duplicatesCount)}
+                valueTone={duplicatesCount > 0 ? 'warning' : 'muted'}
+              />
+              <KpiCard
+                label="Invalid dates"
+                value={formatCount(invalidDatesCount)}
+                valueTone={invalidDatesCount > 0 ? 'negative' : 'muted'}
+              />
+              <KpiCard
+                label="Null quantity"
+                value={formatCount(nullQtyCount)}
+                valueTone={nullQtyCount > 0 ? 'negative' : 'muted'}
+              />
+              <KpiCard
+                label="Negative quantity"
+                value={formatCount(negativeQtyCount)}
+                valueTone={negativeQtyCount > 0 ? 'negative' : 'muted'}
+              />
+              <KpiCard
+                label="Missing periods"
+                value={formatCount(missingPeriodsCount)}
+                valueTone={missingPeriodsCount > 0 ? 'warning' : 'muted'}
+              />
+              <KpiCard
+                label="Outliers"
+                value={formatCount(outliersCount)}
+                valueTone={outliersCount > 0 ? 'warning' : 'muted'}
+                sublabel="Kept in data"
+              />
+            </div>
+          </VStack>
+
+          {/* Slim Status Line */}
+          {validation.summary_messages.length > 0 || validation ? (
+            <div
+              className={`fc-val-status-line ${
+                hasIssuesOrWarnings ? 'fc-val-status-warn' : 'fc-val-status-pass'
+              }`}
+              role="status"
+            >
+              {hasIssuesOrWarnings ? (
+                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+              ) : (
+                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+              )}
+              <span>
+                {validation.summary_messages.length > 0
+                  ? validation.summary_messages.join(' · ')
+                  : hasIssuesOrWarnings
+                    ? 'Review flagged issues before continuing.'
+                    : 'All validation checks passed.'}
+              </span>
+            </div>
           ) : null}
 
-          {/* Validation Policies */}
-          <Card padding={5} elevation="low">
-            <VStack gap={4}>
-              <Heading level={3} weight="semibold">
-                Validation & Aggregation Policies
-              </Heading>
-              <Grid columns={{ minWidth: 210 }} gap={3} align="end">
+          {/* Validation Rules */}
+          <Card padding={4}>
+            <VStack gap={3}>
+              <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
+                <Heading level={3} weight="semibold">
+                  Validation rules
+                </Heading>
+                {hasPolicyChanges ? (
+                  <Badge label="Unsaved changes" variant="warning" />
+                ) : null}
+              </HStack>
+
+              <div className="fc-val-policy-grid">
                 <Selector
-                  label="Planning Frequency"
+                  label="Frequency"
                   value={frequency}
                   onChange={(v) => setFrequency(v as 'Weekly' | 'Monthly')}
                   options={[
@@ -246,68 +330,81 @@ export function DataValidationPage({
                   width="100%"
                 />
                 <Selector
-                  label="Negative Quantity Handling"
+                  label="Negative quantities"
                   value={negativePolicy}
                   onChange={(v) => setNegativePolicy(v as 'exclude' | 'zero' | 'keep')}
                   options={[
                     { value: 'exclude', label: 'Exclude negative records' },
-                    { value: 'zero', label: 'Clamp negative values to 0' },
+                    { value: 'zero', label: 'Set negatives to 0' },
                     { value: 'keep', label: 'Keep negative quantities' },
                   ]}
                   width="100%"
                 />
                 <Selector
-                  label="Duplicate Record Handling"
+                  label="Duplicates"
                   value={duplicatePolicy}
                   onChange={(v) => setDuplicatePolicy(v as 'aggregate' | 'keep_last' | 'drop')}
                   options={[
-                    { value: 'aggregate', label: 'Aggregate (sum duplicates)' },
-                    { value: 'keep_last', label: 'Keep last occurrence' },
-                    { value: 'drop', label: 'Drop all duplicate rows' },
+                    { value: 'aggregate', label: 'Sum duplicates' },
+                    { value: 'keep_last', label: 'Keep last row' },
+                    { value: 'drop', label: 'Remove duplicate rows' },
                   ]}
                   width="100%"
                 />
-                <CheckboxInput
-                  label="Fill missing time periods with 0"
-                  value={fillMissing}
-                  onChange={setFillMissing}
-                />
-              </Grid>
+                <div className="fc-val-checkbox-cell">
+                  <CheckboxInput
+                    label="Fill missing periods with 0"
+                    value={fillMissing}
+                    onChange={setFillMissing}
+                  />
+                </div>
+              </div>
 
-              <HStack gap={3} wrap="wrap">
+              <HStack gap={3} vAlign="center" wrap="wrap">
                 <Button
-                  label="Rerun Validation"
-                  variant="primary"
-                  icon={<RefreshCw size={15} />}
+                  label="Apply rules"
+                  variant={hasPolicyChanges ? 'primary' : 'secondary'}
+                  size="sm"
+                  icon={<RefreshCw size={14} />}
                   isLoading={isLoading}
                   onClick={() => void handleRerun(false)}
                 />
                 <Button
-                  label="Reset Data Corrections"
+                  label="Reset edits"
                   variant="secondary"
-                  icon={<RotateCcw size={15} />}
+                  size="sm"
+                  icon={<RotateCcw size={14} />}
                   isDisabled={isLoading}
-                  onClick={() => void handleRerun(true)}
+                  onClick={() => setIsResetDialogOpen(true)}
                 />
               </HStack>
             </VStack>
           </Card>
 
-          {/* Inspection Tabs */}
-          <Card padding={5} elevation="low">
-            <VStack gap={4}>
-              <TabList value={activeTab} onChange={setActiveTab} hasDivider>
+          {/* Inspection Tabs (shown only when there are items) or One Compact Empty State */}
+          {!hasAnyTabItems ? (
+            <Card padding={4}>
+              <EmptyState
+                isCompact
+                title="No validation issues or missing periods"
+                description="All records passed date, product, and quantity checks."
+              />
+            </Card>
+          ) : (
+            <Card padding={4}>
+              <VStack gap={3}>
+                <TabList value={activeTab} onChange={setActiveTab} hasDivider>
                 <Tab
                   value="flagged"
-                  label={`Flagged Records (${flaggedRowsWithId.length})`}
+                  label={`Flagged rows (${flaggedRowsWithId.length})`}
                 />
                 <Tab
                   value="issues"
-                  label={`All Validation Issues (${issuesWithId.length})`}
+                  label={`All issues (${issuesWithId.length})`}
                 />
                 <Tab
                   value="missing"
-                  label={`Missing Time Periods (${missingWithId.length})`}
+                  label={`Missing periods (${missingWithId.length})`}
                 />
               </TabList>
 
@@ -497,26 +594,42 @@ export function DataValidationPage({
                   </div>
                 )
               ) : null}
-            </VStack>
-          </Card>
+              </VStack>
+            </Card>
+          )}
         </>
       ) : null}
 
-      <HStack hAlign="between" vAlign="center" wrap="wrap" gap={3}>
+      <div className="fc-sticky-action-bar">
         <Button
-          label="Back to Actuals Analysis"
+          label="Back"
           variant="secondary"
           icon={<ArrowLeft size={15} />}
           onClick={onBackToActuals}
         />
         <Button
-          label="Continue to Forecast Configuration"
+          label="Continue to forecast configuration"
           variant="primary"
           endContent={<ArrowRight size={15} />}
           isDisabled={!validation?.is_valid}
           onClick={onContinueToConfig}
         />
-      </HStack>
+      </div>
+
+      <AlertDialog
+        isOpen={isResetDialogOpen}
+        onOpenChange={setIsResetDialogOpen}
+        title="Reset data corrections?"
+        description="This will revert all inline cell edits and record exclusions back to your originally uploaded dataset."
+        cancelLabel="Cancel"
+        actionLabel="Reset corrections"
+        actionVariant="destructive"
+        isActionLoading={isLoading}
+        onAction={async () => {
+          await handleRerun(true);
+          setIsResetDialogOpen(false);
+        }}
+      />
     </VStack>
   );
 }

@@ -1,4 +1,3 @@
-import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Divider } from '@astryxdesign/core/Divider';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -14,10 +13,8 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import {
   BarChart3,
-  CheckCircle2,
-  CircleDot,
+  Check,
   Lock,
-  RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
@@ -31,10 +28,10 @@ export interface StageDefinition {
 }
 
 export const WORKFLOW_STAGES: StageDefinition[] = [
-  { id: 'actuals', step: 1, label: 'Actuals Analysis' },
-  { id: 'validation', step: 2, label: 'Data Validation' },
-  { id: 'config', step: 3, label: 'Forecast Configuration' },
-  { id: 'results', step: 4, label: 'Forecast Results' },
+  { id: 'actuals', step: 1, label: 'Actuals analysis' },
+  { id: 'validation', step: 2, label: 'Data validation' },
+  { id: 'config', step: 3, label: 'Forecast configuration' },
+  { id: 'results', step: 4, label: 'Forecast results' },
 ];
 
 interface SidebarNavProps {
@@ -96,15 +93,15 @@ export function SidebarNav({
 
   const stageStatusIndicator = (state: 'complete' | 'active' | 'ready' | 'locked') => {
     if (state === 'complete') {
-      return <CheckCircle2 size={15} color="var(--color-text-success, #16a34a)" />;
+      return <Check size={14} color="var(--fc-success)" />;
     }
     if (state === 'active') {
-      return <CircleDot size={15} color="var(--color-accent)" />;
+      return <StatusDot variant="accent" label="Current" />;
     }
     if (state === 'locked') {
-      return <Lock size={14} />;
+      return <Lock size={13} />;
     }
-    return <StatusDot variant="neutral" label="Ready" />;
+    return null;
   };
 
   const completedCount = [
@@ -117,67 +114,70 @@ export function SidebarNav({
   return (
     <SideNav
       collapsible
+      className="fc-sidebar"
       header={
         <SideNavHeading
           heading="Forecastr"
-          subheading="Statistical Demand Planning"
-          icon={<TrendingUp size={20} />}
-          headerEndContent={<Badge label="MVP" variant="info" />}
+          subheading="Demand forecasting"
         />
       }
       topContent={
         <VStack gap={2} paddingInline={2} paddingBlockEnd={2}>
-          <HStack hAlign="between" vAlign="center">
-            <Text type="supporting" size="xsm" color="secondary" weight="medium">
-              Workflow Progress
-            </Text>
-            <Text type="supporting" size="xsm" color="primary" weight="semibold" hasTabularNumbers>
-              {completedCount} of 4 · {Math.round((completedCount / 4) * 100)}%
-            </Text>
-          </HStack>
-          <ProgressBar
-            label="Workflow progress"
-            isLabelHidden
-            value={completedCount}
-            max={4}
-            variant={completedCount === 4 ? 'success' : 'accent'}
-          />
+          {completedCount === WORKFLOW_STAGES.length ? (
+            <HStack hAlign="between" vAlign="center">
+              <Text type="supporting" size="xsm" color="secondary" weight="medium">
+                Progress
+              </Text>
+              <Text type="supporting" size="xsm" color="secondary" weight="semibold">
+                Complete
+              </Text>
+            </HStack>
+          ) : (
+            <>
+              <HStack hAlign="between" vAlign="center">
+                <Text type="supporting" size="xsm" color="secondary" weight="medium">
+                  Progress
+                </Text>
+                <Text type="supporting" size="xsm" color="primary" weight="semibold" hasTabularNumbers>
+                  {completedCount} of {WORKFLOW_STAGES.length} ·{' '}
+                  {Math.round((completedCount / WORKFLOW_STAGES.length) * 100)}%
+                </Text>
+              </HStack>
+              <ProgressBar
+                label="Workflow progress"
+                isLabelHidden
+                value={completedCount}
+                max={WORKFLOW_STAGES.length}
+                variant="accent"
+              />
+            </>
+          )}
         </VStack>
       }
       footer={
         <VStack gap={2} paddingInline={2} paddingBlock={2}>
           <Divider />
-          <VStack gap={1}>
-            <HStack hAlign="between" vAlign="center">
-              <Text type="supporting" size="xsm" color="secondary">
-                Version
-              </Text>
-              <Text type="code" size="xsm" color="secondary">
-                v{version}
-              </Text>
-            </HStack>
-            <HStack hAlign="between" vAlign="center">
-              <Text type="supporting" size="xsm" color="secondary">
-                Last refresh
-              </Text>
-              <Text type="supporting" size="xsm" color="secondary" hasTabularNumbers>
-                {summary?.last_refresh || 'Not loaded'}
-              </Text>
-            </HStack>
-          </VStack>
+          <HStack hAlign="between" vAlign="center">
+            <Text type="supporting" size="xsm" color="secondary">
+              Last refresh
+            </Text>
+            <Text type="supporting" size="xsm" color="secondary" hasTabularNumbers>
+              {summary?.last_refresh || '—'}
+            </Text>
+          </HStack>
           <Button
             label="Reset workflow"
             variant="secondary"
             size="sm"
             width="100%"
-            icon={<RotateCcw size={14} />}
             isDisabled={!summary}
             onClick={onResetWorkflow}
           />
+          <div className="fc-sidebar-version">v{version}</div>
         </VStack>
       }
     >
-      <SideNavSection title="Planning Stages">
+      <SideNavSection title="Workflow">
         {WORKFLOW_STAGES.map((stage) => {
           const state = stageState(stage.id);
           return (

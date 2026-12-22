@@ -1,4 +1,5 @@
 import type { ForecastResponse } from '../types/api';
+import { formatQuantity } from './numberFormat';
 
 export interface ReviewSeriesItem {
   seriesKey: string;
@@ -33,7 +34,7 @@ export interface PlainForecastSummary {
 }
 
 function fmtWhole(value: number): string {
-  return Math.round(value).toLocaleString();
+  return formatQuantity(value, 1);
 }
 
 export function buildPlainForecastSummary(result: ForecastResponse): PlainForecastSummary {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Config, Data, Layout } from 'plotly.js';
+import { getThemeTokens, type ForecastrThemeTokens } from '../styles/themeTokens';
 
 type PlotlyModule = typeof import('plotly.js-dist-min');
 
@@ -59,20 +60,20 @@ function wrapChartTitle(rawText: string, maxChars: number): { text: string; line
   return { text: rawText, lines: 1 };
 }
 
-function styleHoverLayer(el: HTMLElement): void {
+function styleHoverLayer(el: HTMLElement, tokens: ForecastrThemeTokens): void {
   const hoverLayer = el.querySelector<SVGGElement>('g.hoverlayer');
   if (!hoverLayer) return;
 
   hoverLayer.querySelectorAll<SVGRectElement>('rect.bg').forEach((bg) => {
-    bg.setAttribute('rx', '8');
-    bg.setAttribute('ry', '8');
-    bg.setAttribute('stroke', '#cbd5e1');
+    bg.setAttribute('rx', '6');
+    bg.setAttribute('ry', '6');
+    bg.setAttribute('stroke', tokens.borderStrong);
     bg.setAttribute('stroke-width', '1');
-    bg.setAttribute('fill', 'rgba(255, 255, 255, 0.98)');
+    bg.setAttribute('fill', tokens.bgSurface);
   });
 
   hoverLayer.querySelectorAll<SVGTextElement>('g.legend > text').forEach((headerText) => {
-    headerText.style.fill = '#0f2a4a';
+    headerText.style.fill = tokens.textPrimary;
     headerText.style.fontWeight = '700';
   });
 }
@@ -196,6 +197,7 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
     const el = containerRef.current;
     if (!el) return;
 
+    const tokens = getThemeTokens();
     const containerWidth =
       el.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024);
     const isMobile = containerWidth < 540;
@@ -259,7 +261,7 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
       ...layout,
       font: {
         size: isMobile ? 11 : 13,
-        color: '#334155',
+        color: tokens.textSecondary,
         ...layout?.font,
         family: resolvedBaseFamily,
       },
@@ -275,8 +277,8 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
             text: wrappedTitle.text || rawTitleText,
             font: {
               family: resolvedBaseFamily,
-              color: '#0f2a4a',
-              size: isMobile ? 14 : 17,
+              color: tokens.textPrimary,
+              size: isMobile ? 14 : 16,
               ...callerTitleFont,
             },
           } as Partial<Layout>['title'])
@@ -288,11 +290,12 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
         xanchor: 'left',
         x: 0.0,
         tracegroupgap: 6,
-        bgcolor: 'rgba(255,255,255,0)',
+        bgcolor: 'transparent',
         ...layout?.legend,
         font: {
           family: resolvedBaseFamily,
           size: isMobile ? 11 : 12,
+          color: tokens.textSecondary,
           ...layout?.legend?.font,
         },
       },
@@ -304,8 +307,8 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
         ...layout?.margin,
       },
       xaxis: {
-        gridcolor: '#e2e8f0',
-        zerolinecolor: '#cbd5e1',
+        gridcolor: tokens.chartGrid,
+        zerolinecolor: tokens.borderStrong,
         automargin: true,
         ...layout?.xaxis,
         tickfont: { family: resolvedBaseFamily, size: isMobile ? 11 : 12, ...layout?.xaxis?.tickfont },
@@ -314,8 +317,8 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
           : {}),
       },
       yaxis: {
-        gridcolor: '#e2e8f0',
-        zerolinecolor: '#cbd5e1',
+        gridcolor: tokens.chartGrid,
+        zerolinecolor: tokens.borderStrong,
         automargin: true,
         ...layout?.yaxis,
         tickfont: { family: resolvedBaseFamily, size: isMobile ? 11 : 12, ...layout?.yaxis?.tickfont },
@@ -326,14 +329,14 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
       hoverdistance: layout?.hoverdistance ?? 8,
       hoverlabel: {
         namelength: -1,
-        bgcolor: '#ffffff',
-        bordercolor: '#cbd5e1',
+        bgcolor: tokens.bgSurface,
+        bordercolor: tokens.borderStrong,
         align: 'left',
         ...layout?.hoverlabel,
         font: {
           family: resolvedBaseFamily,
           size: 12,
-          color: '#0f172a',
+          color: tokens.textPrimary,
           ...layout?.hoverlabel?.font,
         },
       },
@@ -354,7 +357,7 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
 
     const handleHover = () => {
       if (!cancelled) {
-        styleHoverLayer(el);
+        styleHoverLayer(el, tokens);
       }
     };
 
@@ -424,7 +427,7 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
             alignItems: 'center',
             justifyContent: 'center',
             gap: '8px',
-            color: '#64748b',
+            color: 'var(--fc-text-secondary)',
             fontSize: '13px',
           }}
         >
@@ -440,7 +443,7 @@ export function PlotlyChart({ data, layout, config, height = 380 }: PlotlyChartP
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: '#dc2626',
+            color: 'var(--fc-error)',
             fontSize: '13px',
           }}
         >

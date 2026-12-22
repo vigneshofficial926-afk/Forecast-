@@ -150,8 +150,18 @@ export async function rerunValidation(payload: ValidationRerunRequest): Promise<
 
 export async function listSavedConfigs(): Promise<string[]> {
   const res = await fetch('/api/configs');
-  const data = await handleResponse<{ configs: string[] }>(res);
-  return data.configs;
+  const data = await handleResponse<{
+    configs: Array<string | { config_name?: string; name?: string }>;
+  }>(res);
+  return (data.configs ?? [])
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        return String(item.config_name ?? item.name ?? '');
+      }
+      return '';
+    })
+    .filter((name) => name.length > 0);
 }
 
 export async function loadSavedConfig(configName: string): Promise<Record<string, any>> {
