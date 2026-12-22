@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -24,8 +24,8 @@ interface WorkbenchColumnDef {
 }
 
 const WORKBENCH_COLUMNS: WorkbenchColumnDef[] = [
-  { key: 'Product ID', shortLabel: 'Product ID', fullLabel: 'Product ID', minWidth: 120, kind: 'id1', group: 'series' },
-  { key: 'Location ID', shortLabel: 'Location ID', fullLabel: 'Location ID', minWidth: 120, kind: 'id2', group: 'series' },
+  { key: 'Product ID', shortLabel: 'Product ID', fullLabel: 'Product ID', minWidth: 130, kind: 'id1', group: 'series' },
+  { key: 'Location ID', shortLabel: 'Location ID', fullLabel: 'Location ID', minWidth: 154, kind: 'id2', group: 'series' },
   { key: 'Historical Actual', shortLabel: 'Hist. Actual', fullLabel: 'Historical Actual', minWidth: 124, kind: 'actual', group: 'actuals' },
   { key: 'Naive Forecast', shortLabel: 'Naive', fullLabel: 'Naive Forecast', minWidth: 108, kind: 'model', group: 'models' },
   { key: 'Seasonal Naive Forecast', shortLabel: 'Seasonal Naive', fullLabel: 'Seasonal Naive Forecast', minWidth: 132, kind: 'model', group: 'models' },
@@ -39,10 +39,12 @@ const WORKBENCH_COLUMNS: WorkbenchColumnDef[] = [
   { key: 'Best Fit Forecast', shortLabel: 'Best Fit', fullLabel: 'Best Fit Forecast', minWidth: 116, kind: 'best_fc', group: 'results' },
   { key: 'Manually Adjusted Forecast', shortLabel: 'Manual Adj.', fullLabel: 'Manually Adjusted Forecast', minWidth: 124, kind: 'manual_fc', group: 'results' },
   { key: 'Selected Forecast', shortLabel: 'Selected', fullLabel: 'Selected Forecast', minWidth: 122, kind: 'selected_fc', group: 'results' },
-  { key: 'Selected Model', shortLabel: 'Selected Model', fullLabel: 'Selected Model', minWidth: 196, kind: 'sel_model', group: 'choice' },
-  { key: 'Best Model', shortLabel: 'Best Model', fullLabel: 'Best Model', minWidth: 196, kind: 'best_model', group: 'choice' },
-  { key: 'Eligibility Status', shortLabel: 'Eligibility', fullLabel: 'Eligibility Status', minWidth: 116, kind: 'eligibility', group: 'choice' },
+  { key: 'Selected Model', shortLabel: 'Selected Model', fullLabel: 'Selected Model', minWidth: 256, kind: 'sel_model', group: 'choice' },
+  { key: 'Best Model', shortLabel: 'Best Model', fullLabel: 'Best Model', minWidth: 256, kind: 'best_model', group: 'choice' },
+  { key: 'Eligibility Status', shortLabel: 'Eligibility', fullLabel: 'Eligibility Status', minWidth: 136, kind: 'eligibility', group: 'choice' },
 ];
+
+const TOTAL_WORKBENCH_WIDTH = WORKBENCH_COLUMNS.reduce((acc, col) => acc + col.minWidth, 0);
 
 const MODEL_NAME_TO_WORKBENCH_COL: Record<string, string> = {
   'Naive Forecast': 'Naive Forecast',
@@ -82,30 +84,6 @@ export function ForecastWorkbenchCard({
       return prod.includes(q) || loc.includes(q);
     });
   }, [rows, searchQuery]);
-
-  // Column 2 (Location ID) is frozen at the left edge of the scroll area,
-  // offset by the width of column 1. Column 1 grows with long Product IDs, so its
-  // real width is measured instead of assuming a fixed 120px; otherwise column
-  // 2 slides over column 1 while scrolling horizontally.
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const firstColHeaderRef = useRef<HTMLTableCellElement>(null);
-  const hasRows = filteredRows.length > 0;
-
-  useLayoutEffect(() => {
-    const scrollEl = scrollRef.current;
-    const firstColEl = firstColHeaderRef.current;
-    if (!scrollEl || !firstColEl) return undefined;
-
-    const syncOffset = () => {
-      const width = firstColEl.getBoundingClientRect().width;
-      scrollEl.style.setProperty('--fc-wb-sticky-2-left', `${width}px`);
-    };
-    syncOffset();
-
-    const observer = new ResizeObserver(syncOffset);
-    observer.observe(firstColEl);
-    return () => observer.disconnect();
-  }, [hasRows]);
 
   const eligibilityPillClass = (status: string): string => {
     const lower = status.toLowerCase();
@@ -166,23 +144,31 @@ export function ForecastWorkbenchCard({
             }
           />
         ) : (
-          <div className="fc-wb-scroll" ref={scrollRef}>
-            <table className="fc-wb-table">
+          <div className="wb-scroll fc-wb-scroll">
+            <table className="wb-table fc-wb-table" style={{ width: TOTAL_WORKBENCH_WIDTH }}>
+              <colgroup>
+                {WORKBENCH_COLUMNS.map((col) => (
+                  <col
+                    key={col.key}
+                    style={{ width: col.minWidth, minWidth: col.minWidth }}
+                  />
+                ))}
+              </colgroup>
               <thead>
                 <tr className="fc-wb-group-row">
-                  <th colSpan={2} className="fc-wb-sticky-group fc-wb-group-series">
+                  <th colSpan={2} className="band frozen frozen-series fc-wb-group-series">
                     Series
                   </th>
-                  <th colSpan={1} className="fc-wb-group-actuals">
+                  <th colSpan={1} className="band fc-wb-group-actuals">
                     Actuals
                   </th>
-                  <th colSpan={9} className="fc-wb-group-models">
+                  <th colSpan={9} className="band fc-wb-group-models">
                     Statistical Models
                   </th>
-                  <th colSpan={3} className="fc-wb-group-results">
+                  <th colSpan={3} className="band fc-wb-group-results">
                     Results
                   </th>
-                  <th colSpan={3} className="fc-wb-group-choice">
+                  <th colSpan={3} className="band fc-wb-group-choice">
                     Model Choice
                   </th>
                 </tr>
@@ -197,8 +183,8 @@ export function ForecastWorkbenchCard({
                       col.kind === 'manual_fc' ||
                       col.kind === 'selected_fc';
                     const cls = [
-                      isSticky1 ? 'fc-wb-sticky-1' : '',
-                      isSticky2 ? 'fc-wb-sticky-2' : '',
+                      isSticky1 ? 'frozen frozen-1' : '',
+                      isSticky2 ? 'frozen frozen-2' : '',
                       isNumeric ? 'fc-wb-num' : '',
                     ]
                       .filter(Boolean)
@@ -207,9 +193,7 @@ export function ForecastWorkbenchCard({
                     return (
                       <th
                         key={col.key}
-                        ref={isSticky1 ? firstColHeaderRef : undefined}
                         className={cls}
-                        style={{ minWidth: col.minWidth }}
                         title={col.fullLabel}
                       >
                         {col.shortLabel}
@@ -236,13 +220,15 @@ export function ForecastWorkbenchCard({
                         const rawVal = row[col.key];
 
                         if (col.kind === 'id1' || col.kind === 'id2') {
+                          const cellText = String(rawVal ?? '—');
                           return (
                             <td
                               key={col.key}
-                              className={col.kind === 'id1' ? 'fc-wb-sticky-1' : 'fc-wb-sticky-2'}
-                              style={{ minWidth: col.minWidth, fontWeight: col.kind === 'id1' ? 600 : 500 }}
+                              className={col.kind === 'id1' ? 'frozen frozen-1' : 'frozen frozen-2'}
+                              style={{ fontWeight: col.kind === 'id1' ? 600 : 500 }}
+                              title={cellText}
                             >
-                              {String(rawVal ?? '—')}
+                              {cellText}
                             </td>
                           );
                         }

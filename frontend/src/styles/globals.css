@@ -214,39 +214,49 @@
     border-radius: 12px;
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
     padding: 20px;
+    overflow: visible;
   }
 
+  .wb-scroll,
   .fc-wb-scroll {
-    overflow-x: auto;
-    overflow-y: auto;
+    --w1: 130px;
+    --w2: 154px;
+    --band-h: 36px;
+    position: relative;
+    overflow: auto;
     max-height: 560px;
+    overscroll-behavior: contain;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
     background-color: #ffffff;
   }
 
+  .wb-table,
   .fc-wb-table {
+    table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
-    width: max-content;
     min-width: 100%;
     font-size: 13px;
   }
 
-  .fc-wb-table th,
-  .fc-wb-table td {
+  .wb-table th,
+  .wb-table td {
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 0 12px;
     vertical-align: middle;
     border-bottom: 1px solid #e2e8f0;
     box-sizing: border-box;
   }
 
-  .fc-wb-table thead tr.fc-wb-group-row th {
+  /* Vertical sticky headers */
+  .wb-table thead tr:nth-child(1) th {
     position: sticky;
     top: 0;
-    z-index: 4;
-    height: 34px;
+    z-index: 20;
+    height: var(--band-h);
     font-size: 11px;
     font-weight: 700;
     text-transform: uppercase;
@@ -272,10 +282,10 @@
     background-color: #1b365d;
   }
 
-  .fc-wb-table thead tr.fc-wb-col-row th {
+  .wb-table thead tr:nth-child(2) th {
     position: sticky;
-    top: 34px;
-    z-index: 4;
+    top: var(--band-h);
+    z-index: 20;
     height: 44px;
     background-color: #0f2a4a;
     color: #ffffff;
@@ -286,51 +296,88 @@
     border-bottom: 1px solid #1e3a5f;
   }
 
-  .fc-wb-table tbody td {
+  .wb-table tbody td {
     height: 44px;
     background-color: #ffffff;
     color: #0f172a;
     transition: background-color 120ms ease;
   }
 
-  .fc-wb-table tbody tr:hover td {
+  .wb-table tbody tr:hover td {
     background-color: #f1f5f9;
   }
 
-  .fc-wb-sticky-1 {
+  /* Horizontal sticky — shared across header AND body cells */
+  .wb-table .frozen-series {
     position: sticky;
     left: 0;
-    min-width: 120px;
-    width: 120px;
-    z-index: 2;
-    text-align: left;
+    width: calc(var(--w1) + var(--w2));
+    min-width: calc(var(--w1) + var(--w2));
+    max-width: calc(var(--w1) + var(--w2));
+    box-sizing: border-box;
+    border-right: 2px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 4px 0 8px -2px rgba(15, 42, 74, 0.24);
   }
 
-  .fc-wb-sticky-2 {
+  .wb-table .frozen-1 {
     position: sticky;
-    /* Set from the measured width of column 1 in ForecastWorkbenchCard */
-    left: var(--fc-wb-sticky-2-left, 120px);
-    min-width: 120px;
-    width: 120px;
-    z-index: 2;
+    left: 0;
+    width: var(--w1);
+    min-width: var(--w1);
+    max-width: var(--w1);
+    box-sizing: border-box;
     text-align: left;
     border-right: 1px solid #e2e8f0;
-    box-shadow: 2px 0 6px rgba(15, 42, 74, 0.06);
   }
 
-  /* Must out-rank the thead tr.fc-wb-*-row th { z-index: 4 } rules above,
-     otherwise scrolling header cells paint over the frozen ones. */
-  .fc-wb-table thead tr.fc-wb-col-row th.fc-wb-sticky-1,
-  .fc-wb-table thead tr.fc-wb-col-row th.fc-wb-sticky-2,
-  .fc-wb-table thead tr.fc-wb-group-row th.fc-wb-sticky-group {
-    z-index: 6;
-  }
-
-  .fc-wb-sticky-group {
+  .wb-table .frozen-2 {
     position: sticky;
-    left: 0;
-    border-right: 1px solid rgba(255, 255, 255, 0.22);
-    box-shadow: 2px 0 6px rgba(15, 42, 74, 0.14);
+    left: var(--w1);
+    width: var(--w2);
+    min-width: var(--w2);
+    max-width: var(--w2);
+    box-sizing: border-box;
+    text-align: left;
+    border-right: 2px solid #cbd5e1;
+    box-shadow: 4px 0 8px -2px rgba(15, 42, 74, 0.14);
+  }
+
+  /* Stacking order: corner cells above everything, opaque backgrounds */
+  .wb-table thead .frozen {
+    z-index: 40;
+  }
+
+  .wb-table thead th:not(.frozen) {
+    z-index: 20;
+  }
+
+  .wb-table thead tr:nth-child(1) th.frozen-series {
+    background-color: #0b223d;
+  }
+
+  .wb-table thead tr:nth-child(2) th.frozen-1 {
+    background-color: #0f2a4a;
+    border-right: 1px solid rgba(255, 255, 255, 0.14);
+  }
+
+  .wb-table thead tr:nth-child(2) th.frozen-2 {
+    background-color: #0f2a4a;
+    border-right: 2px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 4px 0 8px -2px rgba(15, 42, 74, 0.24);
+  }
+
+  .wb-table tbody .frozen {
+    z-index: 10;
+    background-color: #ffffff;
+  }
+
+  .wb-table tbody tr:hover td.frozen {
+    background-color: #f1f5f9;
+  }
+
+  .wb-table tbody td:not(.frozen) {
+    position: relative;
+    z-index: 1;
   }
 
   .fc-wb-num {
@@ -447,5 +494,143 @@
     z-index: 3;
     background-color: #f8fafc;
     box-shadow: 0 1px 0 #e2e8f0;
+  }
+
+  .fc-period-filter-group {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    border-radius: 8px;
+    background-color: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    gap: 2px;
+  }
+
+  .fc-period-filter-btn {
+    border: 0;
+    background: transparent;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+    white-space: nowrap;
+  }
+
+  .fc-period-filter-btn:hover {
+    color: #0f2a4a;
+  }
+
+  .fc-period-filter-btn.is-active {
+    background-color: #ffffff;
+    color: #0f2a4a;
+    box-shadow: 0 1px 2px rgba(15, 42, 74, 0.1);
+  }
+
+  .fc-period-scroll {
+    position: relative;
+    overflow: auto;
+    max-height: 460px;
+    overscroll-behavior: contain;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background-color: #ffffff;
+  }
+
+  .fc-period-table {
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    width: 100%;
+    min-width: 680px;
+    font-size: 13px;
+  }
+
+  .fc-period-table th,
+  .fc-period-table td {
+    box-sizing: border-box;
+  }
+
+  .fc-period-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    height: 42px;
+    padding: 0 14px;
+    background-color: #0f2a4a;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    text-align: left;
+    border-bottom: 1px solid #1e3a5f;
+    white-space: nowrap;
+  }
+
+  .fc-period-table thead th.fc-wb-num {
+    text-align: right;
+  }
+
+  .fc-period-table tbody td {
+    height: 40px;
+    padding: 0 14px;
+    color: #0f172a;
+    background-color: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: middle;
+    white-space: nowrap;
+    transition: background-color 120ms ease;
+  }
+
+  .fc-period-dash {
+    color: #cbd5e1 !important;
+  }
+
+  .fc-period-table tbody tr:hover td {
+    background-color: #f8fafc;
+  }
+
+  .fc-period-table tbody tr.fc-period-row-forecast td {
+    background-color: #f0fdf9;
+  }
+
+  .fc-period-table tbody tr.fc-period-row-forecast:hover td {
+    background-color: #dcfce7;
+  }
+
+  .fc-period-date {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: #1e293b;
+  }
+
+  .fc-period-forecast-val {
+    font-weight: 700;
+    color: #065f46 !important;
+  }
+
+  .fc-period-table tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    height: 40px;
+    padding: 0 14px;
+    background-color: #f8fafc;
+    border-top: 2px solid #cbd5e1;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: #0f2a4a;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+
+  .fc-period-summary-note {
+    text-align: right;
+    font-size: 12px;
+    font-weight: 500 !important;
+    color: #64748b !important;
   }
 }

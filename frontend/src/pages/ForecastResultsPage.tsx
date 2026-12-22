@@ -17,8 +17,8 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { ArrowLeft, Check, Download } from 'lucide-react';
 import type { Data, Layout } from 'plotly.js';
 import { downloadForecastWorkbook, overrideForecastModelApi } from '../api/client';
-import { ForecastWorkbenchCard } from '../components/ForecastWorkbenchCard';
 import { KpiCard } from '../components/KpiCard';
+import { PeriodBreakdownCard } from '../components/PeriodBreakdownCard';
 import { PlotlyChart } from '../components/PlotlyChart';
 import type { ForecastResponse } from '../types/api';
 
@@ -32,6 +32,26 @@ interface ForecastResultsPageProps {
 const fmtMetric = (v: number | null | undefined, suffix = ''): string => {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   return `${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}${suffix}`;
+};
+
+const MODEL_AXIS_LABELS: Record<string, string> = {
+  'Naive Forecast': 'Naive<br>Forecast',
+  'Seasonal Naive Forecast': 'Seasonal<br>Naive',
+  'Simple Moving Average': 'Simple<br>Moving Avg',
+  'Weighted Moving Average': 'Weighted<br>Moving Avg',
+  'Simple Exponential Smoothing': 'Simple Exp.<br>Smoothing',
+  "Holt's Linear Trend": "Holt's Linear<br>Trend",
+  'Holt-Winters Exponential Smoothing': 'Holt-Winters<br>Smoothing',
+  'Linear Regression': 'Linear<br>Regression',
+  "Croston's Method": "Croston's<br>Method",
+};
+
+const formatModelAxisLabel = (name: string): string => {
+  if (MODEL_AXIS_LABELS[name]) return MODEL_AXIS_LABELS[name];
+  const words = name.trim().split(/\s+/);
+  if (words.length <= 1) return name;
+  const mid = Math.ceil(words.length / 2);
+  return `${words.slice(0, mid).join(' ')}<br>${words.slice(mid).join(' ')}`;
 };
 
 export function ForecastResultsPage({
@@ -97,6 +117,10 @@ export function ForecastResultsPage({
     );
     const fcRows = rows.filter((r) => r['Record Type'] === 'Forecast');
 
+    const hasBounds = fcRows.some((r) => r['Lower Bound'] != null && r['Upper Bound'] != null);
+    const lastActual = actualRows.length > 0 ? actualRows[actualRows.length - 1] : null;
+    const firstFc = fcRows.length > 0 ? fcRows[0] : null;
+
     const traces: Data[] = [
       {
         type: 'scatter',
@@ -105,29 +129,36 @@ export function ForecastResultsPage({
         x: actualRows.map((r) => r.Period),
         y: actualRows.map((r) => r.Actual),
         line: { color: '#0f2a4a', width: 2.5 },
-        marker: { color: '#0f2a4a', size: 6 },
-      },
-      {
-        type: 'scatter',
-        mode: 'lines+markers',
-        name: `Selected Forecast (${forecastResult.series_selected_models[selectedSeries] || ''})`,
-        x: fcRows.map((r) => r.Period),
-        y: fcRows.map((r) => r.Forecast),
-        line: { color: '#14b8a6', width: 2.8, dash: 'dash' },
-        marker: { color: '#14b8a6', size: 7, symbol: 'diamond' },
+        marker: { color: '#0f2a4a', size: 6, symbol: 'circle' },
       },
     ];
 
-    const hasBounds = fcRows.some((r) => r['Lower Bound'] != null && r['Upper Bound'] != null);
     if (hasBounds) {
+      const boundX =
+        lastActual && firstFc
+          ? [lastActual.Period, ...fcRows.map((r) => r.Period)]
+          : fcRows.map((r) => r.Period);
+      const upperY =
+        lastActual && firstFc
+          ? [lastActual.Actual, ...fcRows.map((r) => r['Upper Bound'])]
+          : fcRows.map((r) => r['Upper Bound']);
+      const lowerY =
+        lastActual && firstFc
+          ? [lastActual.Actual, ...fcRows.map((r) => r['Lower Bound'])]
+          : fcRows.map((r) => r['Lower Bound']);
+
       traces.push(
         {
           type: 'scatter',
           mode: 'lines',
           name: 'Upper Bound',
-          x: fcRows.map((r) => r.Period),
-          y: fcRows.map((r) => r['Upper Bound']),
-          line: { width: 0 },
+          x: boundX,
+          y: upperY,
+          line: {
+            color: 'rgba(15, 42, 74, 0.52)',
+            width: 1.3,
+            dash: '4px,4px' as unknown as 'dash',
+          },
           showlegend: false,
           hoverinfo: 'skip',
         },
@@ -135,14 +166,55 @@ export function ForecastResultsPage({
           type: 'scatter',
           mode: 'lines',
           name: 'Confidence Interval',
-          x: fcRows.map((r) => r.Period),
-          y: fcRows.map((r) => r['Lower Bound']),
-          fill: 'tonexty',
-          fillcolor: 'rgba(20, 184, 166, 0.16)',
-          line: { width: 0 },
+          x: boundX,
+          y: lowerY,
+          line: {
+            color: 'rgba(15, 42, 74, 0.52)',
+            width: 1.3,
+            dash: '4px,4px' as unknown as 'dash',
+          },
+          hoverinfo: 'skip',
         },
       );
     }
+
+    if (lastActual && firstFc) {
+      traces.push({
+        type: 'scatter',
+        mode: 'lines',
+        name: 'Transition',
+        x: [lastActual.Period, firstFc.Period],
+        y: [lastActual.Actual, firstFc.Forecast],
+        line: {
+          color: '#0f2a4a',
+          width: 2.4,
+          dash: '4px,3px' as unknown as 'dash',
+        },
+        showlegend: false,
+        hoverinfo: 'skip',
+      });
+    }
+
+    traces.push({
+      type: 'scatter',
+      mode: 'lines+markers',
+      name: `Selected Forecast (${forecastResult.series_selected_models[selectedSeries] || ''})`,
+      x: fcRows.map((r) => r.Period),
+      y: fcRows.map((r) => r.Forecast),
+      line: {
+        color: '#0f2a4a',
+        width: 2.4,
+        dash: '4px,3px' as unknown as 'dash',
+      },
+      marker: {
+        color: '#0f2a4a',
+        size: 6.5,
+        symbol: 'circle',
+        line: { color: '#ffffff', width: 1 },
+      },
+    });
+
+    const firstFcPeriod = firstFc?.Period;
 
     const layout: Partial<Layout> = {
       title: {
@@ -151,6 +223,22 @@ export function ForecastResultsPage({
       xaxis: { title: { text: 'Period' } },
       yaxis: { title: { text: 'Quantity' } },
       hovermode: 'x unified',
+      shapes: firstFcPeriod
+        ? [
+            {
+              type: 'line',
+              xref: 'x',
+              yref: 'paper',
+              x0: firstFcPeriod,
+              x1: firstFcPeriod,
+              y0: 0,
+              y1: 1,
+              line: { color: 'rgba(148, 163, 184, 0.55)', width: 3 },
+              layer: 'below',
+            },
+          ]
+        : undefined,
+      annotations: undefined,
     };
 
     return { traces, layout };
@@ -204,10 +292,11 @@ export function ForecastResultsPage({
       .filter((r) => r['Model Status'] === 'Valid' && r.WAPE != null)
       .sort((a, b) => Number(a.WAPE) - Number(b.WAPE));
     const best = forecastResult?.series_best_models[selectedSeries];
+    const xModels = valid.map((r) => String(r['Model Name']));
     const traces: Data[] = [
       {
         type: 'bar',
-        x: valid.map((r) => String(r['Model Name'])),
+        x: xModels,
         y: valid.map((r) => Number(r.WAPE)),
         marker: {
           color: valid.map((r) => (r['Model Name'] === best ? '#14b8a6' : '#0f2a4a')),
@@ -216,9 +305,16 @@ export function ForecastResultsPage({
     ];
     const layout: Partial<Layout> = {
       title: { text: 'Model Backtesting WAPE % (Lower is Better)' },
-      xaxis: { tickangle: -20 },
+      xaxis: {
+        type: 'category',
+        tickmode: 'array',
+        tickvals: xModels,
+        ticktext: xModels.map(formatModelAxisLabel),
+        tickangle: 0,
+        automargin: true,
+      },
       yaxis: { title: { text: 'WAPE %' } },
-      margin: { b: 78 },
+      margin: { b: 64 },
     };
     return { traces, layout };
   }, [seriesComparisonRows, forecastResult, selectedSeries]);
@@ -231,19 +327,37 @@ export function ForecastResultsPage({
       counts.set(modelName, (counts.get(modelName) ?? 0) + 1);
     }
     const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    const maxCount = entries.reduce((m, [, c]) => Math.max(m, c), 0);
+    const niceSteps = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+    const minStep = Math.max(1, maxCount / 5);
+    const yDtick =
+      niceSteps.find((s) => s >= minStep) ?? Math.ceil(minStep / 500) * 500;
+    const xModels = entries.map(([name]) => name);
     const traces: Data[] = [
       {
         type: 'bar',
-        x: entries.map(([name]) => name),
+        x: xModels,
         y: entries.map(([, c]) => c),
         marker: { color: '#0f2a4a' },
       },
     ];
     const layout: Partial<Layout> = {
       title: { text: 'Best Fit Model Distribution Across Series' },
-      yaxis: { title: { text: 'Number of Series' }, dtick: 1 },
-      xaxis: { tickangle: -15 },
-      margin: { b: 68 },
+      yaxis: {
+        title: { text: 'Number of Series' },
+        dtick: yDtick,
+        tickformat: ',d',
+        rangemode: 'tozero',
+      },
+      xaxis: {
+        type: 'category',
+        tickmode: 'array',
+        tickvals: xModels,
+        ticktext: xModels.map(formatModelAxisLabel),
+        tickangle: 0,
+        automargin: true,
+      },
+      margin: { b: 64 },
     };
     return { traces, layout };
   }, [forecastResult]);
@@ -302,24 +416,31 @@ export function ForecastResultsPage({
     }
   };
 
-  const allComparisonRows: Array<Record<string, any>> = forecastResult.comparison.map((r, i) => ({
-    ...r,
-    __id: `${r['Series Key']}-${r['Model Name']}-${i}`,
-  }));
+  const allComparisonRows = useMemo<Array<Record<string, any>>>(
+    () =>
+      forecastResult.comparison.map((r, i) => ({
+        ...r,
+        __id: `${r['Series Key']}-${r['Model Name']}-${i}`,
+      })),
+    [forecastResult.comparison],
+  );
 
-  const workbenchRows: Array<Record<string, any>> = forecastResult.workbench.map((r, i) => ({
-    ...r,
-    __id: String(r['Series Key'] ?? i),
-  }));
+  const selectedPeriodRows = useMemo<Array<Record<string, any>>>(
+    () =>
+      forecastResult.selected_forecasts
+        .filter((r) => r['Series Key'] === selectedSeries)
+        .map((r, i) => ({ ...r, __id: `${r.Period}-${r['Record Type']}-${i}` })),
+    [forecastResult.selected_forecasts, selectedSeries],
+  );
 
-  const selectedPeriodRows: Array<Record<string, any>> = forecastResult.selected_forecasts
-    .filter((r) => r['Series Key'] === selectedSeries)
-    .map((r, i) => ({ ...r, __id: `${r.Period}-${r['Record Type']}-${i}` }));
-
-  const auditRows: Array<Record<string, any>> = forecastResult.audit_log.map((r, i) => ({
-    ...r,
-    __id: String(r.id ?? i),
-  }));
+  const auditRows = useMemo<Array<Record<string, any>>>(
+    () =>
+      forecastResult.audit_log.map((r, i) => ({
+        ...r,
+        __id: String(r.id ?? i),
+      })),
+    [forecastResult.audit_log],
+  );
 
   const selectedSeriesBest = forecastResult.series_best_models[selectedSeries];
   const selectedSeriesActive = forecastResult.series_selected_models[selectedSeries];
@@ -418,8 +539,8 @@ export function ForecastResultsPage({
         <VStack gap={4}>
           <TabList value={activeTab} onChange={setActiveTab} hasDivider>
             <Tab value="charts" label="Dashboard & Charts" />
+            <Tab value="workbench" label="Demand Forecast Grid" />
             <Tab value="comparison" label="Model Comparison Table" />
-            <Tab value="workbench" label="Forecast Workbench & Grid" />
             <Tab value="override" label={`Manual Override & Audit (${auditRows.length})`} />
           </TabList>
 
@@ -525,68 +646,11 @@ export function ForecastResultsPage({
           ) : null}
 
           {activeTab === 'workbench' ? (
-            <VStack gap={5}>
-              <ForecastWorkbenchCard
-                rows={workbenchRows}
-                isExporting={isExporting}
-                onExportExcel={handleExportWorkbook}
-              />
-
-              <VStack gap={2}>
-                <Heading level={4} weight="semibold">
-                  Period-by-Period Table · {selectedSeries}
-                </Heading>
-                <div className="fc-frozen-table">
-                  <Table
-                    data={selectedPeriodRows}
-                    idKey="__id"
-                    density="compact"
-                    isStriped
-                    columns={[
-                      { key: 'Period', header: 'Period' },
-                      {
-                        key: 'Record Type',
-                        header: 'Type',
-                        renderCell: (r) => (
-                          <Badge
-                            label={String(r['Record Type'])}
-                            variant={r['Record Type'] === 'Actual' ? 'neutral' : 'info'}
-                          />
-                        ),
-                      },
-                      {
-                        key: 'Actual',
-                        header: 'Actual',
-                        align: 'end',
-                        renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.Actual)}</Text>,
-                      },
-                      {
-                        key: 'Forecast',
-                        header: 'Forecast',
-                        align: 'end',
-                        renderCell: (r) => <Text hasTabularNumbers>{fmtMetric(r.Forecast)}</Text>,
-                      },
-                      {
-                        key: 'Lower Bound',
-                        header: 'Lower Bound',
-                        align: 'end',
-                        renderCell: (r) => (
-                          <Text hasTabularNumbers>{fmtMetric(r['Lower Bound'])}</Text>
-                        ),
-                      },
-                      {
-                        key: 'Upper Bound',
-                        header: 'Upper Bound',
-                        align: 'end',
-                        renderCell: (r) => (
-                          <Text hasTabularNumbers>{fmtMetric(r['Upper Bound'])}</Text>
-                        ),
-                      },
-                    ]}
-                  />
-                </div>
-              </VStack>
-            </VStack>
+            <PeriodBreakdownCard
+              seriesKey={selectedSeries}
+              activeModel={selectedSeriesActive || 'N/A'}
+              rows={selectedPeriodRows}
+            />
           ) : null}
 
           {activeTab === 'override' ? (
